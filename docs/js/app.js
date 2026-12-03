@@ -433,20 +433,28 @@ function registerServiceWorker() {
   const hadController = !!navigator.serviceWorker.controller;
   window.addEventListener('load', async () => {
     try {
-      const reg = await navigator.serviceWorker.register('./sw.js');
+      const reg = await navigator.serviceWorker.register('./sw.js', {
+        updateViaCache: 'none'
+      });
       let reloading = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (reloading || !hadController) return;
         reloading = true;
         location.reload();
       });
+      const activate = (worker) => {
+        if (!worker) return;
+        showToast(ctx.t('updateReady'), 'info');
+        worker.postMessage({ type: 'SKIP_WAITING' });
+      };
+      // A version may already be waiting if the app was closed mid-update.
+      if (reg.waiting && navigator.serviceWorker.controller) activate(reg.waiting);
       reg.addEventListener('updatefound', () => {
         const worker = reg.installing;
         if (!worker) return;
         worker.addEventListener('statechange', () => {
           if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-            showToast(ctx.t('updateReady'), 'info');
-            worker.postMessage({ type: 'SKIP_WAITING' });
+            activate(worker);
           }
         });
       });
