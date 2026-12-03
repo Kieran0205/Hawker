@@ -66,13 +66,18 @@ The easiest way is the helper in `Code.gs`:
 2. **Extensions → Apps Script**.
 3. Replace the default `Code.gs` with the contents of
    `apps-script/Code.gs`.
-4. In the Apps Script editor, run:
+4. Apps Script's **Run** button cannot pass arguments, so add a temporary
+   wrapper at the bottom of the file, select it in the function dropdown, and
+   click **Run**:
 
    ```js
-   installTemplateFromMonth('12/26')
+   function runTemplateSetup() {
+     installTemplateFromMonth('12/26');
+   }
    ```
 
-   Use an existing month tab as the source. The helper:
+   Use an existing month tab as the source. Delete `runTemplateSetup` when it
+   finishes. The helper:
 
    - copies the tab to `_Template`
    - clears all receipt amounts and earnings
@@ -129,15 +134,20 @@ it prevents duplicate writes when a request is retried.
    }
    ```
 
-2. Run this once from the editor:
+2. Run this once from the editor. Again, use a temporary wrapper, select it,
+   and click **Run**:
 
    ```js
-   setupSync('choose-a-long-random-secret-at-least-12-characters')
+   function runSyncSetup() {
+     setupSync('choose-a-long-random-secret-at-least-12-characters');
+   }
    ```
 
-   The first run asks for authorization. This stores the token in Script
-   Properties and creates the hidden `_Log` tab. Keep the token somewhere safe;
-   both phones need it.
+   The first run asks for authorization. Pick your Google account, then
+   **Advanced → Go to 账本 (unsafe) → Allow**. This is the normal warning for a
+   personal script and only grants access to this workbook. The run stores the
+   token in Script Properties and creates the hidden `_Log` tab. Keep the token
+   somewhere safe; both phones need it. Delete `runSyncSetup` afterwards.
 
 3. **Deploy → New deployment → Web app**:
 
