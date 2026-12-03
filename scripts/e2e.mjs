@@ -1,0 +1,323 @@
+// End-to-end browser test against scripts/mock-server.mjs.
+// Run: node scripts/e2e.mjs
+
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const appBase = process.argv[2] || 'http://127.0.0.1:8123/';
+const chrome = process.argv[3] || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const port = 9334;
+
+const profile = await mkdtemp(path.join(tmpdir(), 'zhangben-e2e-'));
+const outDir = path.resolve('scripts/out');
+await mkdir(outDir, { recursive: true });
+
+const child = spawn(chrome, [
+  '--headless=new',
+  '--disable-gpu',
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-extensions',
+  '--remote-debugging-port=' + port,
+  '--user-data-dir=' + profile,
+  '--window-size=390,844',
+  appBase + '#/setup'
+], { stdio: 'ignore' });
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function getTarget() {
+  for (let i = 0; i < 80; i++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const list = await response.json();
+      const page = list.find(
+        (item) => item.type === 'page' && item.url && item.url.indexOf('127.0.0.1') >= 0
+      );
+      if (page) return page;
+    } catch (err) {
+      // still starting
+    }
+    await sleep(250);
+  }
+  throw new Error('Chrome DevTools endpoint not available');
+}
+
+const target = await getTarget();
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((resolve, reject) => {
+  ws.addEventListener('open', resolve);
+  ws.addEventListener('error', reject);
+});
+
+let id = 0;
+const pending = new Map();
+const errors = [];
+const logs = [];
+
+ws.addEventListener('message', (event) => {
+  const message = JSON.parse(event.data);
+  if (message.id && pending.has(message.id)) {
+    const { resolve, reject } = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) reject(new Error(message.error.message));
+    else resolve(message.result);
+    return;
+  }
+  if (message.method === 'Runtime.exceptionThrown') {
+    const detail = message.params.exceptionDetails;
+    errors.push(detail.exception?.description || detail.text || 'exception');
+  }
+  if (message.method === 'Log.entryAdded') {
+    const entry = message.params.entry;
+    if (entry.level === 'error') errors.push(entry.text);
+    else logs.push(entry.level + ': ' + entry.text);
+  }
+  if (message.method === 'Runtime.consoleAPICalled') {
+    const text = message.params.args
+      .map((arg) => arg.value ?? arg.description ?? '')
+      .join(' ');
+    logs.push(message.params.type + ': ' + text);
+    if (message.params.type === 'error') errors.push(text);
+  }
+});
+
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const messageId = ++id;
+    pending.set(messageId, { resolve, reject });
+    ws.send(JSON.stringify({ id: messageId, method, params }));
+  });
+}
+
+async function evaluate(expression) {
+  const result = await send('Runtime.evaluate', {
+    expression,
+    awaitPromise: true,
+    returnByValue: true
+  });
+  if (result.exceptionDetails) {
+    throw new Error(
+      (result.exceptionDetails.text || 'evaluate failed') + ' :: ' + expression
+    );
+  }
+  return result.result.value;
+}
+
+async function waitFor(expression, timeout = 12000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    try {
+      if (await evaluate(expression)) return true;
+    } catch (err) {
+      // keep waiting
+    }
+    await sleep(200);
+  }
+  throw new Error('Timed out waiting for: ' + expression);
+}
+
+async function text() {
+  return evaluate('document.body.innerText');
+}
+
+async function setInput(selector, value) {
+  await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) throw new Error('missing input: ' + ${JSON.stringify(selector)});
+    el.value = ${JSON.stringify(value)};
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+}
+
+async function click(selector) {
+  await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) throw new Error('missing click target: ' + ${JSON.stringify(selector)});
+    el.click();
+  })()`);
+}
+
+async function goto(hash) {
+  await evaluate(`location.hash = ${JSON.stringify(hash)}`);
+  await sleep(700);
+}
+
+async function shot(name) {
+  const result = await send('Page.captureScreenshot', { format: 'png' });
+  await writeFile(path.join(outDir, name + '.png'), Buffer.from(result.data, 'base64'));
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error('ASSERT: ' + message);
+}
+
+await send('Page.enable');
+await send('Runtime.enable');
+await send('Log.enable');
+await send('Network.enable');
+
+await sleep(600);
+
+const steps = {};
+
+try {
+  await waitFor("!!document.querySelector('#app .screen')", 15000);
+  await waitFor("!!document.querySelector('details.advanced')", 12000);
+
+  // ---------- configure sync ----------
+  await evaluate("document.querySelector('details.advanced').open = true");
+  await setInput('input[aria-label="表格链接"]', 'https://docs.google.com/spreadsheets/d/mock/edit');
+  await setInput('input[aria-label="Apps Script 链接"]', 'http://127.0.0.1:8124/exec');
+  await setInput('input[aria-label="同步密码"]', 'test-token-1234');
+  await click('.submit-bar .submit-btn');
+  await sleep(2200);
+  const setupText = await text();
+  assert(setupText.includes('洗碗'), 'categories load after saving sync settings');
+  assert(!setupText.includes('同步失败'), 'no sync failure after saving');
+  steps.config = 'ok';
+  await shot('e2e-setup-configured');
+
+  // ---------- home ----------
+  await goto('#/home');
+  await sleep(900);
+  const homeText = await text();
+  assert(homeText.includes('已同步'), 'home shows synced');
+  assert(homeText.includes('S$0.00'), 'home starts at zero');
+  steps.home = 'ok';
+  await shot('e2e-home');
+
+  // ---------- spending ----------
+  await goto('#/spend');
+  await sleep(700);
+  const spendRows = await evaluate('document.querySelectorAll(".spend-row").length');
+  assert(spendRows === 25, '25 spending categories, got ' + spendRows);
+  await setInput('.spend-row:first-child input.amount-input', '12.50');
+  await shot('e2e-spend');
+  await click('.submit-bar .submit-btn');
+  await sleep(2400);
+  assert((await evaluate('location.hash')) === '#/details', 'spending navigates to details');
+  const detailText = await text();
+  assert(detailText.includes('S$12.50'), 'details shows the new spending');
+  steps.spending = 'ok';
+  await shot('e2e-details-spending');
+
+  // ---------- earnings ----------
+  await goto('#/earn');
+  await sleep(700);
+  await setInput('input[aria-label="金额"]', '88');
+  await click('.form-card .submit-btn');
+  await sleep(2600);
+  assert((await evaluate('location.hash')) === '#/home', 'earnings navigates home');
+  const homeAfter = await text();
+  assert(homeAfter.includes('S$88.00'), 'home earn total is 88');
+  assert(homeAfter.includes('S$12.50'), 'home spend total is 12.50');
+  assert(homeAfter.includes('S$75.50'), 'home profit is 75.50');
+  assert(homeAfter.includes('03/12'), 'daily earnings date shown as 03/12');
+  steps.earnings = 'ok';
+  await shot('e2e-home-earnings');
+
+  // ---------- graph ----------
+  await goto('#/graph');
+  await sleep(900);
+  const bars = await evaluate('document.querySelectorAll(".chart-col").length');
+  assert(bars === 31, 'December chart has 31 days, got ' + bars);
+  const graphText = await text();
+  assert(graphText.includes('S$88.00'), 'graph total is 88');
+  steps.graph = 'ok';
+  await shot('e2e-graph');
+
+  // ---------- categories ----------
+  await goto('#/setup');
+  await sleep(1500);
+  await click('.section-head .round-btn');
+  await sleep(350);
+  await setInput('.dialog-input', '测试类别');
+  await click('.modal-actions .btn');
+  await sleep(2200);
+  const setupAfterAdd = await text();
+  assert(setupAfterAdd.includes('测试类别'), 'added category appears');
+  steps.addCategory = 'ok';
+
+  const hasRow = await evaluate(`(() => {
+    const items = [...document.querySelectorAll('.category-item')];
+    const row = items.find((item) => item.textContent.includes('测试类别'));
+    if (!row) return false;
+    row.querySelector('.round-btn.danger').click();
+    return true;
+  })()`);
+  assert(hasRow, 'found the new category row to remove');
+  await sleep(350);
+  await click('.modal-actions .btn');
+  await sleep(2200);
+  const setupAfterRemove = await text();
+  assert(!setupAfterRemove.includes('测试类别'), 'removed category disappears');
+  steps.removeCategory = 'ok';
+  await shot('e2e-setup-after-categories');
+
+  // ---------- offline spending queue ----------
+  await goto('#/spend');
+  await sleep(700);
+  await send('Network.emulateNetworkConditions', {
+    offline: true,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1
+  });
+  await evaluate("window.dispatchEvent(new Event('offline'))");
+  await sleep(500);
+  await setInput('.spend-row:first-child input.amount-input', '3.00');
+  await click('.submit-bar .submit-btn');
+  await sleep(1400);
+  const offlineDetail = await text();
+  assert(offlineDetail.includes('S$15.50'), 'offline optimistic total 15.50, got: ' + offlineDetail);
+  const pendingCount = await evaluate(`(async () => {
+    const request = indexedDB.open('zhangben');
+    return await new Promise((resolve) => {
+      request.onsuccess = () => {
+        const tx = request.result.transaction('outbox', 'readonly');
+        const count = tx.objectStore('outbox').count();
+        count.onsuccess = () => resolve(count.result);
+      };
+    });
+  })()`);
+  assert(pendingCount === 1, 'one queued operation while offline, got ' + pendingCount);
+  steps.offlineQueue = 'ok';
+  await shot('e2e-offline-details');
+
+  await send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1
+  });
+  await evaluate("window.dispatchEvent(new Event('online'))");
+  await sleep(3200);
+  const onlineDetail = await text();
+  assert(onlineDetail.includes('S$15.50'), 'online flush keeps total 15.50');
+  const pendingAfter = await evaluate(`(async () => {
+    const request = indexedDB.open('zhangben');
+    return await new Promise((resolve) => {
+      request.onsuccess = () => {
+        const tx = request.result.transaction('outbox', 'readonly');
+        const count = tx.objectStore('outbox').count();
+        count.onsuccess = () => resolve(count.result);
+      };
+    });
+  })()`);
+  assert(pendingAfter === 0, 'outbox empty after reconnect, got ' + pendingAfter);
+  steps.onlineFlush = 'ok';
+  await shot('e2e-online-details');
+} catch (err) {
+  errors.push('TEST FAILED: ' + (err && err.stack ? err.stack : err));
+}
+
+console.log(JSON.stringify({ steps, errors, logs, finalText: await text() }, null, 2));
+
+ws.close();
+child.kill();
+await sleep(300);
+process.exit(errors.length ? 1 : 0);

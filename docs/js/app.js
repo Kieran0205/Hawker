@@ -1,0 +1,503 @@
+import { db } from './db.js';
+import * as api from './api.js';
+import { t as translate, categoryLabel } from './i18n.js';
+import {
+  h,
+  icon,
+  toast as showToast,
+  currentMonthKey,
+  todayISO,
+  monthKeyFromISO,
+  sortMonths
+} from './ui.js';
+import { homeScreen } from './screens/home.js';
+import { spendingScreen } from './screens/spending.js';
+import { earningsScreen } from './screens/earnings.js';
+import { detailsScreen } from './screens/details.js';
+import { graphScreen } from './screens/graph.js';
+import { setupScreen } from './screens/setup.js';
+
+const SCREENS = {
+  home: homeScreen,
+  spend: spendingScreen,
+  earn: earningsScreen,
+  details: detailsScreen,
+  graph: graphScreen,
+  setup: setupScreen
+};
+
+const DEFAULTS = {
+  language: 'zh',
+  sheetUrl: '',
+  syncUrl: '',
+  syncToken: ''
+};
+
+const FALLBACK_CATEGORIES = [
+  '洗碗', '租金', '工钱', '鱼丸', '怡辉', '菜', '豆腐面', '水电', '煤气',
+  '鱿鱼', '纸袋', '猪肉', '杂货', '辣椒', '甜酱', '米', '买菜', '豆皮',
+  '味精', '麦（工钱）', '唐山', '鸡蛋', '娜', '洗碗剂', '其他'
+];
+
+const state = {
+  settings: { ...DEFAULTS },
+  currentMonth: currentMonthKey(),
+  online: navigator.onLine,
+  route: 'home',
+  months: [],
+  pending: 0,
+  failed: 0,
+  flushing: null,
+  lastSyncError: '',
+  detailsMonth: '',
+  graphMonth: '',
+  setupBusy: false
+};
+
+const ctx = {
+  state,
+  db,
+  api,
+
+  get settings() {
+    return state.settings;
+  },
+
+  get lang() {
+    return state.settings.language === 'en' ? 'en' : 'zh';
+  },
+
+  t(key) {
+    return translate(state.settings.language, key);
+  },
+
+  cat(name) {
+    return categoryLabel(state.settings.language, name);
+  },
+
+  navigate(route) {
+    const target = '#/' + (SCREENS[route] ? route : 'home');
+    if (location.hash === target) {
+      render();
+    } else {
+      location.hash = target;
+    }
+  },
+
+  render() {
+    render();
+  },
+
+  toast(message, kind) {
+    showToast(message, kind);
+  },
+
+  async saveSettings(patch) {
+    await db.setSettings(patch);
+    state.settings = { ...state.settings, ...patch };
+    applyLanguage();
+  },
+
+  configured() {
+    return api.isConfigured(state.settings);
+  },
+
+  async refreshPending() {
+    try {
+      const all = await db.getOutbox();
+      state.pending = all.filter((entry) => entry.status === 'pending').length;
+      state.failed = all.filter((entry) => entry.status === 'error').length;
+    } catch (err) {
+      state.pending = 0;
+      state.failed = 0;
+    }
+    return state.pending;
+  },
+
+  async loadMonths(options = {}) {
+    const force = !!options.force;
+    const cached = await db.getSetting('monthsCache');
+    const fresh = cached && Date.now() - (cached.fetchedAt || 0) < 60000;
+
+    let months = (cached && cached.months) || [];
+    if (api.isConfigured(state.settings) && state.online && (force || !fresh)) {
+      try {
+        const result = await api.listMonths(state.settings);
+        months = (result && result.months) || [];
+        await db.setSetting('monthsCache', { months, fetchedAt: Date.now() });
+        state.lastSyncError = '';
+      } catch (err) {
+        state.lastSyncError = ctx.errorText(err);
+      }
+    }
+
+    const merged = months.slice();
+    if (merged.indexOf(state.currentMonth) < 0) merged.push(state.currentMonth);
+    state.months = sortMonths(merged);
+    return state.months;
+  },
+
+  async invalidateMonths() {
+    await db.setSetting('monthsCache', { months: [], fetchedAt: 0 });
+  },
+
+  async invalidateMonth(month) {
+    await db.deleteMonth(month);
+  },
+
+  emptyData(month) {
+    const configured = api.isConfigured(state.settings);
+    const categories = configured ? FALLBACK_CATEGORIES.slice() : [];
+    return {
+      missing: true,
+      month: month,
+      categories: categories,
+      summary: categories.map((name) => ({ name: name, amount: 0 })),
+      totals: { earn: 0, spend: 0, profit: 0 },
+      earnings: []
+    };
+  },
+
+  async loadMonth(month, options = {}) {
+    const force = !!options.force;
+    const maxAge = options.maxAge === undefined ? 20000 : options.maxAge;
+    const target = month || state.currentMonth;
+    let cached = null;
+    try {
+      cached = await db.getMonth(target);
+    } catch (err) {
+      cached = null;
+    }
+
+    if (!force && cached && Date.now() - (cached.fetchedAt || 0) < maxAge) {
+      return cached.data;
+    }
+
+    if (!api.isConfigured(state.settings) || !state.online) {
+      return cached ? cached.data : ctx.emptyData(target);
+    }
+
+    let monthPending = false;
+    try {
+      const outbox = await db.getOutbox();
+      monthPending = outbox.some(
+        (entry) =>
+          entry.status === 'pending' &&
+          entry.payload &&
+          entry.payload.month === target
+      );
+    } catch (err) {
+      monthPending = false;
+    }
+    if (monthPending) {
+      return cached ? cached.data : ctx.emptyData(target);
+    }
+
+    try {
+      const data = await api.getMonth(state.settings, target);
+      data.missing = !!data.missing;
+      data.month = target;
+      await db.putMonth(target, data, Date.now());
+      state.lastSyncError = '';
+      return data;
+    } catch (err) {
+      state.lastSyncError = ctx.errorText(err);
+      return cached ? cached.data : ctx.emptyData(target);
+    }
+  },
+
+  async applySpending(month, entries) {
+    const cached = await db.getMonth(month);
+    const base = cached ? clone(cached.data) : ctx.emptyData(month);
+    let added = 0;
+    for (const entry of entries) {
+      let summary = base.summary.find((row) => row.name === entry.category);
+      if (!summary) {
+        summary = { name: entry.category, amount: 0 };
+        base.summary.push(summary);
+      }
+      summary.amount = round2(summary.amount + entry.amount);
+      if (base.categories.indexOf(entry.category) < 0) base.categories.push(entry.category);
+      added += entry.amount;
+    }
+    base.totals.spend = round2(base.totals.spend + added);
+    base.totals.profit = round2(base.totals.earn - base.totals.spend);
+    await db.putMonth(month, base, Date.now());
+    return base;
+  },
+
+  async applyEarning(month, date, amount, mode) {
+    const cached = await db.getMonth(month);
+    const base = cached ? clone(cached.data) : ctx.emptyData(month);
+    const existing = base.earnings.find((row) => row.date === date);
+    if (existing) {
+      existing.amount = mode === 'sum' ? round2(existing.amount + amount) : amount;
+    } else {
+      base.earnings.push({ date: date, amount: amount });
+    }
+    base.earnings.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    base.totals.earn = round2(base.earnings.reduce((sum, row) => sum + Number(row.amount || 0), 0));
+    base.totals.profit = round2(base.totals.earn - base.totals.spend);
+    await db.putMonth(month, base, Date.now());
+    return base;
+  },
+
+  async enqueue(action, payload, opId) {
+    await db.putOutbox({
+      opId: opId || api.newOpId(),
+      action: action,
+      payload: payload,
+      status: 'pending',
+      createdAt: Date.now(),
+      error: ''
+    });
+    await ctx.refreshPending();
+  },
+
+  flushOutbox() {
+    if (state.flushing) return state.flushing;
+    state.flushing = (async () => {
+      try {
+        if (!api.isConfigured(state.settings)) {
+          return { ok: false, reason: 'not-configured' };
+        }
+        if (!state.online) {
+          await ctx.refreshPending();
+          return { ok: false, reason: 'offline' };
+        }
+
+        let entries = [];
+        try {
+          entries = await db.getOutbox();
+        } catch (err) {
+          return { ok: false, reason: 'db' };
+        }
+        entries = entries
+          .filter((entry) => entry.status === 'pending')
+          .sort((a, b) => a.createdAt - b.createdAt);
+
+        if (!entries.length) {
+          await ctx.refreshPending();
+          return { ok: true, synced: 0 };
+        }
+
+        const touchedMonths = new Set();
+        let synced = 0;
+        let failure = null;
+
+        for (const entry of entries) {
+          try {
+            await api.call(state.settings, entry.action, entry.payload || {});
+            await db.deleteOutbox(entry.opId);
+            if (entry.payload && entry.payload.month) touchedMonths.add(entry.payload.month);
+            synced++;
+            state.lastSyncError = '';
+          } catch (err) {
+            failure = err;
+            state.lastSyncError = ctx.errorText(err);
+            const code = err && err.code ? String(err.code) : '';
+            const transient = code === 'NETWORK' || code === 'TIMEOUT';
+            if (!transient) {
+              await db.putOutbox({
+                ...entry,
+                status: 'error',
+                error: code || String(err)
+              });
+            }
+            break;
+          }
+        }
+
+        await ctx.refreshPending();
+
+        for (const month of touchedMonths) {
+          await ctx.loadMonth(month, { force: true, maxAge: 0 });
+        }
+
+        if (failure) {
+          showToast(ctx.errorText(failure), 'error');
+          return { ok: false, error: failure, synced: synced };
+        }
+        return { ok: true, synced: synced };
+      } finally {
+        state.flushing = null;
+      }
+    })();
+    return state.flushing;
+  },
+
+  errorText(err) {
+    if (!err) return ctx.t('error');
+    const code = String(err.code || err.message || '');
+    const zh = ctx.lang !== 'en';
+    const map = {
+      SYNC_NOT_CONFIGURED: ctx.t('syncNotConfigured'),
+      TEMPLATE_MISSING: ctx.t('templateMissing'),
+      FUTURE_DATE: ctx.t('futureDate'),
+      INVALID_DATE: ctx.t('invalidDate'),
+      INVALID_AMOUNT: ctx.t('invalidAmount'),
+      NETWORK: zh ? '网络连接失败' : 'Network connection failed',
+      TIMEOUT: zh ? '连接超时，请稍后重试' : 'Connection timed out',
+      UNAUTHORIZED: zh ? '同步密码不正确' : 'The sync token is not correct',
+      SYNC_TOKEN_NOT_SET: zh ? 'Apps Script 还没有设置同步密码' : 'The Apps Script token has not been set',
+      CATEGORY_EXISTS: ctx.t('categoryExists'),
+      CATEGORY_NOT_FOUND: zh ? '表格中找不到这个类别' : 'Category not found in the Sheet',
+      RESERVED_CATEGORY: zh ? '这个名称不能用作类别' : 'That name cannot be used for a category',
+      MISSING_CATEGORY: ctx.t('nameRequired'),
+      CATEGORY_TOO_LONG: zh ? '类别名称太长' : 'Category name is too long',
+      MONTH_NOT_FOUND: zh ? '找不到这个月份' : 'Month not found',
+      SUMMARY_NOT_FOUND: zh ? '表格布局不完整（找不到 ITEM | AMT）' : 'The Sheet layout is missing the ITEM | AMT summary',
+      INVALID_MONTH: zh ? '月份格式不正确' : 'Invalid month',
+      INVALID_ITEM: ctx.t('invalidAmount'),
+      NO_ITEMS: ctx.t('nothingToSubmit')
+    };
+    return map[code] || (code ? code : ctx.t('error'));
+  }
+};
+
+function round2(value) {
+  const n = Number(value);
+  return isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function applyLanguage() {
+  const lang = state.settings.language === 'en' ? 'en' : 'zh';
+  document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+  document.title = translate(lang, 'appName');
+}
+
+function routeFromHash() {
+  const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
+  return SCREENS[raw] ? raw : 'home';
+}
+
+let renderToken = 0;
+
+async function render() {
+  const token = ++renderToken;
+  const route = routeFromHash();
+  state.route = route;
+  state.currentMonth = currentMonthKey();
+  const root = document.getElementById('app');
+  root.replaceChildren(loadingScreen());
+  try {
+    const node = await SCREENS[route](ctx);
+    if (token !== renderToken) return;
+    root.replaceChildren(node);
+    window.scrollTo(0, 0);
+  } catch (err) {
+    if (token !== renderToken) return;
+    console.error(err);
+    root.replaceChildren(errorScreen(err));
+  }
+}
+
+function loadingScreen() {
+  return h(
+    'div',
+    { class: 'screen loading-screen' },
+    h('div', { class: 'spinner', 'aria-hidden': 'true' }),
+    h('div', { class: 'loading-text' }, ctx.t('loading'))
+  );
+}
+
+function errorScreen(err) {
+  return h(
+    'div',
+    { class: 'screen' },
+    h('div', { class: 'error-box' },
+      h('h1', null, ctx.t('error')),
+      h('p', null, ctx.errorText(err)),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => ctx.navigate('home') },
+        ctx.t('homeBack'))
+    )
+  );
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  window.addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('./sw.js');
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloading || !hadController) return;
+        reloading = true;
+        location.reload();
+      });
+      reg.addEventListener('updatefound', () => {
+        const worker = reg.installing;
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+            showToast(ctx.t('updateReady'), 'info');
+            worker.postMessage({ type: 'SKIP_WAITING' });
+          }
+        });
+      });
+    } catch (err) {
+      console.warn('Service worker registration failed', err);
+    }
+  });
+}
+
+async function boot() {
+  try {
+    const saved = await db.allSettings();
+    state.settings = { ...DEFAULTS, ...saved };
+  } catch (err) {
+    console.error('Could not read IndexedDB settings', err);
+    state.settings = { ...DEFAULTS };
+  }
+  if (state.settings.language !== 'en') state.settings.language = 'zh';
+  applyLanguage();
+
+  await ctx.refreshPending();
+
+  if (!location.hash) {
+    history.replaceState(null, '', '#/home');
+  }
+  await render();
+
+  window.addEventListener('hashchange', render);
+  const refreshAfterSync = (result) => {
+    if (['home', 'details', 'graph'].indexOf(state.route) >= 0) render();
+  };
+
+  window.addEventListener('online', async () => {
+    state.online = true;
+    const result = await ctx.flushOutbox();
+    refreshAfterSync(result);
+  });
+  window.addEventListener('offline', () => {
+    state.online = false;
+    if (['home', 'details', 'graph'].indexOf(state.route) >= 0) render();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.online) {
+      ctx.flushOutbox().then(refreshAfterSync);
+    }
+  });
+
+  registerServiceWorker();
+
+  if (state.online && api.isConfigured(state.settings)) {
+    ctx.flushOutbox().then((result) => {
+      if (
+        result &&
+        result.ok &&
+        result.synced > 0 &&
+        ['home', 'details', 'graph'].indexOf(state.route) >= 0
+      ) {
+        render();
+      }
+    });
+  }
+}
+
+boot();
