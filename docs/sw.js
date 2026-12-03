@@ -1,6 +1,6 @@
 /* 账本 service worker — caches the app shell for offline use. */
 
-const CACHE = 'zhangben-v10';
+const CACHE = 'zhangben-v11';
 
 const ASSETS = [
   './',

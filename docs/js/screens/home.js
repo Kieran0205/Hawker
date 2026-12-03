@@ -146,11 +146,13 @@ export async function homeScreen(ctx) {
 }
 
 function summaryCard(ctx, kind, label, sub, value) {
+  const text = formatMoney(value);
+  const size = text.length > 11 ? ' tiny' : text.length > 9 ? ' compact' : '';
   return h(
     'div',
     { class: 'summary-card card-' + kind },
     h('div', { class: 'card-label' }, label),
-    h('div', { class: 'card-value' }, formatMoney(value)),
+    h('div', { class: 'card-value' + size }, text),
     h('div', { class: 'card-sub' }, sub)
   );
 }

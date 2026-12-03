@@ -183,6 +183,13 @@ function syncInBackground(ctx, savedText) {
       } else if (result && result.ok) {
         ctx.toast(savedText, 'ok');
       }
+      // Refresh the sync chip now that the queue is empty.
+      if (
+        window.scrollY < 80 &&
+        (ctx.state.route === 'home' || ctx.state.route === 'details')
+      ) {
+        ctx.render();
+      }
     })
     .catch((err) => ctx.toast(ctx.errorText(err), 'error'));
 }

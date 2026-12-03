@@ -48,6 +48,8 @@ const state = {
   pending: 0,
   failed: 0,
   flushing: null,
+  refreshing: {},
+  monthsRefreshing: false,
   lastSyncError: '',
   spendMonth: '',
   detailsMonth: '',
@@ -119,16 +121,23 @@ const ctx = {
     const force = !!options.force;
     const cached = await db.getSetting('monthsCache');
     const fresh = cached && Date.now() - (cached.fetchedAt || 0) < 60000;
+    const hasCached = !!(cached && cached.months && cached.months.length);
 
     let months = (cached && cached.months) || [];
-    if (api.isConfigured(state.settings) && state.online && (force || !fresh)) {
-      try {
-        const result = await api.listMonths(state.settings);
-        months = (result && result.months) || [];
-        await db.setSetting('monthsCache', { months, fetchedAt: Date.now() });
-        state.lastSyncError = '';
-      } catch (err) {
-        state.lastSyncError = ctx.errorText(err);
+    if (api.isConfigured(state.settings) && state.online) {
+      if (force || !hasCached) {
+        try {
+          const result = await api.listMonths(state.settings);
+          months = (result && result.months) || [];
+          await db.setSetting('monthsCache', { months, fetchedAt: Date.now() });
+          state.lastSyncError = '';
+        } catch (err) {
+          state.lastSyncError = ctx.errorText(err);
+        }
+      } else if (!fresh) {
+        // Return the cached list now and refresh it behind the scenes, so
+        // switching screens never waits for Apps Script.
+        ctx.refreshMonths();
       }
     }
 
@@ -136,6 +145,31 @@ const ctx = {
     if (merged.indexOf(state.currentMonth) < 0) merged.push(state.currentMonth);
     state.months = sortMonths(merged);
     return state.months;
+  },
+
+  async refreshMonths() {
+    if (state.monthsRefreshing) return;
+    if (!api.isConfigured(state.settings) || !state.online) return;
+    state.monthsRefreshing = true;
+    try {
+      const result = await api.listMonths(state.settings);
+      const months = (result && result.months) || [];
+      await db.setSetting('monthsCache', { months, fetchedAt: Date.now() });
+      const merged = months.slice();
+      if (merged.indexOf(state.currentMonth) < 0) merged.push(state.currentMonth);
+      state.months = sortMonths(merged);
+      state.lastSyncError = '';
+      if (
+        (state.route === 'details' || state.route === 'graph') &&
+        window.scrollY < 40
+      ) {
+        render();
+      }
+    } catch (err) {
+      state.lastSyncError = ctx.errorText(err);
+    } finally {
+      state.monthsRefreshing = false;
+    }
   },
 
   async invalidateMonths() {
@@ -191,7 +225,10 @@ const ctx = {
       cached = null;
     }
 
-    if (!force && cached && Date.now() - (cached.fetchedAt || 0) < maxAge) {
+    if (!force && cached) {
+      if (Date.now() - (cached.fetchedAt || 0) < maxAge) return cached.data;
+      // Show the cached month immediately and update it in the background.
+      ctx.refreshMonth(target);
       return cached.data;
     }
 
@@ -222,6 +259,39 @@ const ctx = {
     } catch (err) {
       state.lastSyncError = ctx.errorText(err);
       return cached ? cached.data : ctx.emptyData(target);
+    }
+  },
+
+  async refreshMonth(month) {
+    if (state.refreshing[month]) return;
+    if (!api.isConfigured(state.settings) || !state.online) return;
+    state.refreshing[month] = true;
+    try {
+      // Do not overwrite optimistic values while writes for this month are
+      // still queued or waiting to be retried.
+      const outbox = await db.getOutbox();
+      const hasLocalWrites = outbox.some(
+        (entry) =>
+          entry.payload &&
+          entry.payload.month === month &&
+          (entry.status === 'pending' || entry.status === 'error')
+      );
+      if (hasLocalWrites) return;
+      const data = await api.getMonth(state.settings, month);
+      await ctx.cacheMonth(month, data);
+      state.lastSyncError = '';
+      if (
+        window.scrollY < 40 &&
+        ((state.route === 'home' && month === state.currentMonth) ||
+          (state.route === 'details' && month === state.detailsMonth) ||
+          (state.route === 'graph' && month === state.graphMonth))
+      ) {
+        render();
+      }
+    } catch (err) {
+      state.lastSyncError = ctx.errorText(err);
+    } finally {
+      delete state.refreshing[month];
     }
   },
 

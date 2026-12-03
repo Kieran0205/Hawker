@@ -10,7 +10,7 @@ import { normalizeSyncUrl } from '../api.js';
 export async function setupScreen(ctx) {
   const month = ctx.state.currentMonth;
   const configured = ctx.configured();
-  const data = await ctx.loadMonth(month, { force: configured && ctx.state.online });
+  const data = await ctx.loadMonth(month);
   const categories = data.categories || [];
   const settings = ctx.settings;
 

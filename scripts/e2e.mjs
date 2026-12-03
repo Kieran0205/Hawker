@@ -247,12 +247,12 @@ try {
     'one appendSpending round trip'
   );
   assert(
-    (await callCount('getMonth')) === beforeGetMonth,
-    'write snapshot avoids a getMonth round trip'
+    (await callCount('getMonth')) - beforeGetMonth <= 1,
+    'at most one background getMonth refresh'
   );
   assert(
-    (await callCount('listMonths')) === beforeListMonths,
-    'cached month list avoids a listMonths round trip'
+    (await callCount('listMonths')) - beforeListMonths <= 1,
+    'at most one background listMonths refresh'
   );
   steps.spending = 'ok';
   await shot('e2e-details-spending');
@@ -526,6 +526,23 @@ try {
   await shot('e2e-spend-landscape');
   await send('Emulation.clearDeviceMetricsOverride');
   steps.landscapeLayout = 'ok';
+
+  // ---------- large amounts stay inside the cards and inputs ----------
+  await goto('#/earn');
+  await sleep(700);
+  await setInput('input[aria-label="金额"]', '1234567.89');
+  await sleep(300);
+  await shot('e2e-earn-large-amount');
+  await click('.form-card .submit-btn');
+  await sleep(2600);
+  const clipped = await evaluate(
+    "[...document.querySelectorAll('.card-value')].some((el) => el.scrollWidth > el.clientWidth + 1)"
+  );
+  assert(!clipped, 'large summary values are not clipped');
+  const largeHome = await text();
+  assert(largeHome.includes('S$1,234,568.89'), 'large total is shown: ' + largeHome.slice(0, 200));
+  steps.largeAmounts = 'ok';
+  await shot('e2e-home-large-values');
 } catch (err) {
   errors.push('TEST FAILED: ' + (err && err.stack ? err.stack : err));
 }
