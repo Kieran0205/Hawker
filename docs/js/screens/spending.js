@@ -4,11 +4,20 @@ import {
   screenHeader,
   emptyState,
   formatMoney,
+  monthSelect,
   parseAmount
 } from '../ui.js';
 
 export async function spendingScreen(ctx) {
-  const month = ctx.state.currentMonth;
+  const months = await ctx.loadMonths();
+  let month = ctx.state.spendMonth;
+  if (!month || months.indexOf(month) < 0) {
+    month = months.indexOf(ctx.state.currentMonth) >= 0
+      ? ctx.state.currentMonth
+      : months[0] || ctx.state.currentMonth;
+  }
+  ctx.state.spendMonth = month;
+
   const data = await ctx.loadMonth(month);
   const categories = data.categories || [];
 
@@ -18,10 +27,20 @@ export async function spendingScreen(ctx) {
   root.appendChild(
     h(
       'section',
-      { class: 'info-banner' },
-      h('div', { class: 'info-strong' }, ctx.t('currentMonth') + '：' + month),
-      h('p', null, ctx.t('spendingHint'))
+      { class: 'month-bar' },
+      h('span', { class: 'month-bar-label' }, ctx.t('month')),
+      monthSelect(months, month, (value) => {
+        ctx.state.spendMonth = value;
+        ctx.render();
+      }, ctx.t.bind(ctx)),
+      month === ctx.state.currentMonth
+        ? h('span', { class: 'month-current-chip' }, ctx.t('currentMonth'))
+        : null
     )
+  );
+
+  root.appendChild(
+    h('p', { class: 'screen-note' }, ctx.t('spendingHint'))
   );
 
   if (!ctx.configured()) {
@@ -113,6 +132,18 @@ export async function spendingScreen(ctx) {
       event.target.classList.remove('invalid');
       updateTotal();
     }
+  });
+
+  // Keep the row being edited above the sticky submit bar when the iOS
+  // keyboard opens. The short delay lets the keyboard finish resizing.
+  root.addEventListener('focusin', (event) => {
+    const input = event.target;
+    if (!input.classList || !input.classList.contains('amount-input')) return;
+    setTimeout(() => {
+      if (document.activeElement === input) {
+        input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }, 320);
   });
 
   function addAmountLine(container, category, focus, afterLine) {
@@ -213,8 +244,6 @@ export async function spendingScreen(ctx) {
     }
 
     submitBtn.disabled = true;
-    const original = submitBtn.textContent;
-    submitBtn.textContent = ctx.t('syncing');
 
     let queued = false;
     try {
@@ -239,25 +268,14 @@ export async function spendingScreen(ctx) {
       ctx.toast(ctx.errorText(err), 'error');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = original;
     }
     if (!queued) return;
 
-    let result = null;
-    try {
-      result = await ctx.flushOutbox();
-    } catch (err) {
-      ctx.toast(ctx.errorText(err), 'error');
-    }
-
-    if (result && result.ok) {
-      ctx.toast(ctx.t('spendSaved'), 'ok');
-    } else if (!ctx.state.online || (result && result.reason === 'offline')) {
-      ctx.toast(ctx.t('offlineQueued'), 'info');
-    }
-
+    // The entry is already in the local cache and the outbox, so leave the
+    // form immediately and let the network flush finish in the background.
     ctx.state.detailsMonth = month;
     ctx.navigate('details');
+    syncInBackground(ctx, ctx.t('spendSaved'));
   });
 
   updateTotal();
@@ -276,4 +294,18 @@ function setupHint(ctx) {
       ctx.t('openSettings')
     )
   );
+}
+
+function syncInBackground(ctx, savedText) {
+  const offline = !ctx.state.online;
+  ctx
+    .flushOutbox()
+    .then((result) => {
+      if (offline || (result && result.reason === 'offline')) {
+        ctx.toast(ctx.t('offlineQueued'), 'info');
+      } else if (result && result.ok) {
+        ctx.toast(savedText, 'ok');
+      }
+    })
+    .catch((err) => ctx.toast(ctx.errorText(err), 'error'));
 }

@@ -49,6 +49,7 @@ const state = {
   failed: 0,
   flushing: null,
   lastSyncError: '',
+  spendMonth: '',
   detailsMonth: '',
   graphMonth: '',
   setupBusy: false
@@ -423,6 +424,9 @@ async function render() {
   const route = routeFromHash();
   state.route = route;
   state.currentMonth = currentMonthKey();
+  // The spending screen may be switched to a past month. Do not let that
+  // choice leak into the next visit: always start on the current month.
+  if (route !== 'spend') state.spendMonth = '';
   const root = document.getElementById('app');
   root.replaceChildren(loadingScreen());
   try {

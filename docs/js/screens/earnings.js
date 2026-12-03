@@ -139,8 +139,6 @@ export async function earningsScreen(ctx) {
     const opId = ctx.api.newOpId();
 
     submitBtn.disabled = true;
-    const original = submitBtn.textContent;
-    submitBtn.textContent = ctx.t('syncing');
 
     let queued = false;
     try {
@@ -155,32 +153,36 @@ export async function earningsScreen(ctx) {
       ctx.toast(ctx.errorText(err), 'error');
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = original;
     }
     if (!queued) return;
 
-    let result = null;
-    try {
-      result = await ctx.flushOutbox();
-    } catch (err) {
-      ctx.toast(ctx.errorText(err), 'error');
-    }
-
-    if (result && result.ok) {
-      if (month !== ctx.state.currentMonth) {
-        ctx.toast(ctx.t('savedTo') + ' ' + month, 'ok');
-      } else {
-        ctx.toast(ctx.t('earningSaved'), 'ok');
-      }
-    } else if (!ctx.state.online || (result && result.reason === 'offline')) {
-      ctx.toast(ctx.t('offlineQueued'), 'info');
-    }
-
+    // Navigate immediately; the optimistic value is already cached and the
+    // network write continues in the background.
     ctx.navigate('home');
+    syncInBackground(
+      ctx,
+      month !== ctx.state.currentMonth
+        ? ctx.t('savedTo') + ' ' + month
+        : ctx.t('earningSaved')
+    );
   });
 
   amountInput.addEventListener('input', () => amountInput.classList.remove('invalid'));
   setTimeout(() => amountInput.focus(), 120);
 
   return root;
+}
+
+function syncInBackground(ctx, savedText) {
+  const offline = !ctx.state.online;
+  ctx
+    .flushOutbox()
+    .then((result) => {
+      if (offline || (result && result.reason === 'offline')) {
+        ctx.toast(ctx.t('offlineQueued'), 'info');
+      } else if (result && result.ok) {
+        ctx.toast(savedText, 'ok');
+      }
+    })
+    .catch((err) => ctx.toast(ctx.errorText(err), 'error'));
 }

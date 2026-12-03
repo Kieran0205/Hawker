@@ -729,6 +729,14 @@ button:disabled {
   display: block;
 }
 
+/* The spending total bar floats over the list while scrolling. Keep it
+   opaque so rows cannot show through the total and the Submit button. */
+.spending .submit-bar {
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 20px rgba(70, 45, 25, 0.07);
+}
+
 .submit-summary {
   flex: 1;
   min-width: 0;

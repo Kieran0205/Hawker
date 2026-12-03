@@ -65,9 +65,13 @@ Reads the **current month** tab.
 
 ### 3.2 支出 / Spending
 
-- Current month only. No date picker (spending has no date; only the month matters).
-- Header shows the current month, e.g. `本月：08/26`.
-- Category list is read from the current month's header row (fallback: `_Template`).
+- Defaults to the current month. A month picker at the top also lists existing
+  `MM/YY` tabs so a past month can be corrected; the choice resets to the
+  current month on the next visit.
+- No date picker per row (spending has no date; only the month matters).
+- The selected month is shown next to `月份`, with a `本月` chip when it is the
+  current month.
+- Category list is read from the selected month's header row (fallback: `_Template`).
 - Each category row:
   - Category name
   - Amount input (`inputmode="decimal"`)
@@ -482,7 +486,7 @@ IndexedDB stores (small built-in wrapper, no library):
 | Language | Simplified Chinese default; English toggle for builder |
 | Currency | SGD (`S$`) |
 | Date format | `DD/MM` |
-| Spending time model | No dates; current month only |
+| Spending time model | No dates; month picker defaults to the current month, past months selectable |
 | Spending row model | One receipt per row; categories append independently |
 | Column A | Always blank |
 | Earnings model | One row per date; any past date, any month |

@@ -229,6 +229,11 @@ try {
   assert(spendRows === 25, '25 spending categories, got ' + spendRows);
   await setInput('.spend-row:first-child input.amount-input', '12.50');
   await shot('e2e-spend');
+  await evaluate('window.scrollTo(0, document.body.scrollHeight)');
+  await sleep(500);
+  await shot('e2e-spend-bottom');
+  await evaluate('window.scrollTo(0, 0)');
+  await sleep(300);
   const beforeAppend = await callCount('appendSpending');
   const beforeGetMonth = await callCount('getMonth');
   const beforeListMonths = await callCount('listMonths');
@@ -305,6 +310,26 @@ try {
   assert(pastBars === 30, 'November chart has 30 days, got ' + pastBars);
   steps.backdatedEarnings = 'ok';
   await shot('e2e-graph-past-month');
+
+  // ---------- spending into a past month ----------
+  await goto('#/spend');
+  await sleep(900);
+  await setInput('.month-select', '11/26');
+  await sleep(1600);
+  const pastSpendRows = await evaluate('document.querySelectorAll(".spend-row").length');
+  assert(pastSpendRows > 0, 'past month has categories, got ' + pastSpendRows);
+  await setInput('.spend-row:first-child input.amount-input', '7.25');
+  await click('.submit-bar .submit-btn');
+  await sleep(2500);
+  assert(
+    (await evaluate('location.hash')) === '#/details',
+    'past month spending navigates to details'
+  );
+  const pastDetail = await text();
+  assert(pastDetail.includes('11/26'), 'details stays on the selected past month');
+  assert(pastDetail.includes('S$7.25'), 'past month spending is recorded');
+  steps.pastMonthSpending = 'ok';
+  await shot('e2e-details-past-month');
 
   // ---------- language toggle ----------
   await goto('#/setup');

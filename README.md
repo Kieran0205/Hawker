@@ -223,7 +223,8 @@ On each phone:
   `_Template` to a new visible tab named `MM/YY`.
 - Earnings can be back-dated; the target month is derived from the chosen date.
   Future dates are blocked in the app and rejected by the script.
-- Spending always goes to the current month and has no date.
+- Spending has no per-row date. The 支出 month picker defaults to the current
+  month, but an existing past month can be selected for a correction.
 
 ---
 
@@ -270,8 +271,9 @@ node scripts/e2e.mjs
 ```
 
 The e2e test configures the sync settings, records spending and earnings,
-records a back-dated earning, checks both months in the graph, toggles the
-language, adds/removes a category, and exercises the offline queue.
+records a back-dated earning, records spending against a past month, checks
+both months in the graph, toggles the language, adds/removes a category, and
+exercises the offline queue.
 Screenshots land in `scripts/out/` (git-ignored).
 
 You can also run the mock by hand:
