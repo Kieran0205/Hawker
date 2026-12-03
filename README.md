@@ -43,6 +43,7 @@ Hawker/
   scripts/                  ← local dev/test tooling only
     mock-server.mjs
     smoke.mjs
+    unit.mjs
     e2e.mjs
   PLAN.md
 ```

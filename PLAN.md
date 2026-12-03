@@ -13,11 +13,11 @@
 |---|---|
 | Platform | Installable PWA (Safari → Add to Home Screen) |
 | Frontend | Plain HTML / CSS / JavaScript, no build step |
-| Local data | IndexedDB (Dexie, vendored locally) |
+| Local data | IndexedDB (small built-in wrapper, no library) |
 | Offline | Service worker caches app shell; writes queue locally |
 | Backend | Google Apps Script web app bound to the workbook |
 | Database | The existing Google Sheet, one tab per month |
-| Hosting | GitHub Pages / Netlify / Cloudflare Pages (free) |
+| Hosting | GitHub Pages, serving the `docs/` folder (free) |
 | Apple Developer Program | Not used |
 | Default language | Simplified Chinese (简体中文) |
 | English option | For the builder only; toggled in Set Up |
@@ -247,9 +247,9 @@ Categories are editable from Set Up. 其他 is currently last; new categories ar
 
 ```
 iPhone PWA
-  ├─ IndexedDB cache (categories, months, earnings, outbox)
+  ├─ IndexedDB cache (settings, months, outbox)
   ├─ Service worker (app shell offline)
-  └─ HTTPS POST (text/plain JSON + token)
+  └─ HTTPS JSONP GET (token + action + JSON payload)
         ▼
 Google Apps Script web app (runs as the Sheet owner)
   ├─ Month tab / _Template / _Log
@@ -274,7 +274,7 @@ Google Sheet
 
 ### 5.2 Apps Script endpoints
 
-Single `doPost` router, token-protected:
+A single token-protected router, called by the PWA over **JSONP GET**:
 
 | Action | Input | Result |
 |---|---|---|
@@ -283,19 +283,21 @@ Single `doPost` router, token-protected:
 | `getMonth` | `month` | Categories, summary, totals, earnings rows |
 | `appendSpending` | `month`, `items[]` (`opId`, `category`, `amount`) | Appended rows |
 | `upsertEarning` | `month`, `opId`, `date`, `amount`, `mode` | Updated/inserted earnings row |
-| `addCategory` | `opId`, `name`, `scope` | New column + summary row |
-| `removeCategory` | `opId`, `name`, `scope` | Deleted column + summary row |
+| `addCategory` | `month`, `opId`, `name`, `scope` | New column + summary row |
+| `removeCategory` | `month`, `opId`, `name`, `scope` | Deleted column + summary row |
 
 - Token stored in Script Properties.
 - Deployment: **Execute as: me**, **Who has access: anyone**.
 - The Sheet itself stays private.
-- Use `text/plain` POST bodies to avoid CORS preflight.
-- If response reading is blocked by CORS, use a small free Cloudflare Worker proxy or JSONP for reads.
-- All returned payloads are JSON.
+- JSONP is used because a plain browser `fetch` to Apps Script is blocked by
+  CORS and the opaque redirect. `doPost` still exists for manual testing, but
+  the PWA only calls `doGet` with a callback.
+- Callback names are validated to a JavaScript-identifier pattern.
+- All returned payloads are JSON (wrapped in the callback for JSONP).
 
 ### 5.3 Security
 
-- The script URL + token are entered once by the builder and stored in IndexedDB/localStorage.
+- The script URL + token are entered once by the builder and stored in IndexedDB.
 - Do not commit the token to a public repository.
 - The Sheet is never published publicly.
 - The token is a bearer secret; acceptable for family use.
@@ -350,16 +352,19 @@ Hawker/
 
 ## 7. Local data model
 
-IndexedDB stores (via Dexie, vendored):
+IndexedDB stores (small built-in wrapper, no library):
 
-| Store | Fields |
-|---|---|
-| `settings` | `language`, `sheetUrl`, `syncUrl`, `syncToken` |
-| `categories` | `month`, `name`, `order` |
-| `expenses` | `id`, `month`, `category`, `amount`, `synced` |
-| `earnings` | `id`, `month`, `date`, `amount`, `synced` |
-| `outbox` | `opId`, `action`, `payload`, `status`, `createdAt` |
-| `monthCache` | `month`, `categories`, `summary`, `totals`, `earnings` |
+| Store | Key | Fields |
+|---|---|---|
+| `settings` | `key` | `key`, `value` |
+| `months` | `month` | `month`, `data` (categories, summary, totals, earnings), `fetchedAt` |
+| `outbox` | `opId` | `opId`, `action`, `payload`, `status`, `createdAt`, `error` |
+
+- Settings include `language`, `sheetUrl`, `syncUrl`, `syncToken`, and the
+  cached month list.
+- Optimistic spending/earning updates are written into the `months` cache.
+- Failed permanent operations stay in `outbox` with `status: "error"` until
+  retried from Set Up.
 
 - `month` is `MM/YY`.
 - `date` is ISO `YYYY-MM-DD`; display as `DD/MM`.
@@ -385,7 +390,7 @@ IndexedDB stores (via Dexie, vendored):
 ### Phase 1 — Apps Script backend
 
 - Token in Script Properties.
-- `doPost` router + JSON responses.
+- `doGet` JSONP router (plus an unused `doPost` for manual tests).
 - `_Log` idempotency checks.
 - `LockService` around writes.
 - Dynamic layout detection:
@@ -406,8 +411,8 @@ IndexedDB stores (via Dexie, vendored):
 
 ### Phase 3 — Data + sync layer
 
-- Dexie schema.
-- API client with token.
+- IndexedDB schema.
+- JSONP API client with token.
 - Outbox queue, retry, online/offline events.
 - Optimistic UI updates and cache refresh.
 - Idempotency via `opId`.

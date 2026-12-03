@@ -111,7 +111,21 @@ await send('Page.enable');
 await send('Runtime.enable');
 await send('Log.enable');
 
-await sleep(1800);
+async function waitFor(expression, timeout = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    try {
+      if (await evaluate(expression)) return true;
+    } catch (err) {
+      // keep waiting
+    }
+    await sleep(200);
+  }
+  throw new Error('Timed out waiting for: ' + expression);
+}
+
+await waitFor("!!document.querySelector('.screen.home')");
+await sleep(300);
 
 const routes = [
   ['home', '#/home'],
@@ -123,9 +137,19 @@ const routes = [
 ];
 
 const results = {};
+const screenClasses = {
+  home: 'home',
+  spend: 'spending',
+  earn: 'earnings',
+  details: 'details',
+  graph: 'graph',
+  setup: 'setup'
+};
+
 for (const [name, hash] of routes) {
   await evaluate(`location.hash = ${JSON.stringify(hash)}`);
-  await sleep(700);
+  await waitFor(`!!document.querySelector('.screen.${screenClasses[name]}')`);
+  await sleep(300);
   results[name] = {
     hash: await evaluate('location.hash'),
     heading: await evaluate('document.querySelector("h1")?.textContent || ""'),
