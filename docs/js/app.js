@@ -310,6 +310,10 @@ const ctx = {
 
         await ctx.refreshPending();
 
+        if (touchedMonths.size) {
+          // A successful write may have created a new month tab.
+          await db.setSetting('monthsCache', { months: [], fetchedAt: 0 });
+        }
         for (const month of touchedMonths) {
           await ctx.loadMonth(month, { force: true, maxAge: 0 });
         }
@@ -345,10 +349,16 @@ const ctx = {
       RESERVED_CATEGORY: zh ? '这个名称不能用作类别' : 'That name cannot be used for a category',
       MISSING_CATEGORY: ctx.t('nameRequired'),
       CATEGORY_TOO_LONG: zh ? '类别名称太长' : 'Category name is too long',
+      INVALID_CATEGORY_NAME: zh
+        ? '类别名称不能以 = + - @ 开头，也不能包含换行'
+        : 'A category name cannot start with = + - @ or contain line breaks',
       MONTH_NOT_FOUND: zh ? '找不到这个月份' : 'Month not found',
+      MONTH_MISMATCH: zh ? '日期与月份不一致' : 'The date does not match the month',
       SUMMARY_NOT_FOUND: zh ? '表格布局不完整（找不到 ITEM | AMT）' : 'The Sheet layout is missing the ITEM | AMT summary',
+      SUMMARY_ROW_NOT_FOUND: zh ? '类别行与汇总行不一致，请检查表格' : 'The category row and summary row do not match; check the Sheet',
       INVALID_MONTH: zh ? '月份格式不正确' : 'Invalid month',
       INVALID_ITEM: ctx.t('invalidAmount'),
+      MISSING_OP_ID: zh ? '同步数据不完整，请重试' : 'The sync payload is incomplete; try again',
       NO_ITEMS: ctx.t('nothingToSubmit')
     };
     return map[code] || (code ? code : ctx.t('error'));

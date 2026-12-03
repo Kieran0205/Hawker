@@ -17,7 +17,6 @@
 const TEMPLATE_NAME = '_Template';
 const LOG_NAME = '_Log';
 const TOKEN_KEY = 'SYNC_TOKEN';
-const MONTH_PATTERN = /^\d{2}\/\d{2}$/;
 const RESERVED_NAMES = ['ITEM', 'AMT', '日期', '金额', '做', '用', '赚'];
 
 /* ------------------------------------------------------------------ */
@@ -153,9 +152,16 @@ function getSs_() {
 function listMonths_() {
   const months = getSs_().getSheets()
     .map(function (sheet) { return sheet.getName(); })
-    .filter(function (name) { return MONTH_PATTERN.test(name); })
+    .filter(isValidMonth_)
     .sort(function (a, b) { return monthSortKey_(b) - monthSortKey_(a); });
   return { months: months };
+}
+
+function isValidMonth_(name) {
+  const m = String(name || '').match(/^(\d{2})\/(\d{2})$/);
+  if (!m) return false;
+  const month = Number(m[1]);
+  return month >= 1 && month <= 12;
 }
 
 function monthSortKey_(name) {
@@ -221,7 +227,7 @@ function readMonth_(sheet) {
 }
 
 function validateMonth_(month) {
-  if (!MONTH_PATTERN.test(String(month || ''))) {
+  if (!isValidMonth_(month)) {
     throw new Error('INVALID_MONTH');
   }
 }
@@ -353,7 +359,18 @@ function dateKey_(value) {
 function parseIsoDate_(iso) {
   const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) throw new Error('INVALID_DATE');
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const date = new Date(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    throw new Error('INVALID_DATE');
+  }
+  return date;
 }
 
 function todayKey_() {
@@ -556,6 +573,9 @@ function upsertEarning_(payload) {
   if (!isFinite(amount) || amount <= 0) throw new Error('INVALID_AMOUNT');
 
   const dateObj = parseIsoDate_(date);
+  const dateMonth = pad2_(dateObj.getMonth() + 1) + '/' + String(dateObj.getFullYear()).slice(2);
+  if (dateMonth !== month) throw new Error('MONTH_MISMATCH');
+
   const today = parseIsoDate_(todayKey_());
   if (dateObj.getTime() > today.getTime()) throw new Error('FUTURE_DATE');
 
@@ -594,7 +614,7 @@ function upsertEarning_(payload) {
       const endRow = Math.max(sheet.getLastRow(), row);
       if (endRow >= 2) {
         sheet.getRange(2, layout.dateCol, endRow - 1, 2)
-          .sort({ column: layout.dateCol, ascending: true });
+          .sort({ column: 1, ascending: true });
       }
     }
 
@@ -770,6 +790,11 @@ function validateCategoryName_(name) {
   if (!name) throw new Error('MISSING_CATEGORY');
   if (name.length > 30) throw new Error('CATEGORY_TOO_LONG');
   if (RESERVED_NAMES.indexOf(name) >= 0) throw new Error('RESERVED_CATEGORY');
+  // Prevent a typed name from being interpreted as a spreadsheet formula
+  // or from breaking the one-cell-per-column layout.
+  if (/^[=+\-@]/.test(name) || /[\n\r\t]/.test(name)) {
+    throw new Error('INVALID_CATEGORY_NAME');
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -783,8 +808,8 @@ function ensureLogSheet_() {
     log = ss.insertSheet(LOG_NAME);
     log.getRange(1, 1, 1, 5).setValues([['opId', 'time', 'action', 'month', 'result']]);
     log.getRange(1, 1, 1, 5).setFontWeight('bold');
-    log.hideSheet();
   }
+  log.hideSheet();
   return log;
 }
 

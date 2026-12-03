@@ -244,20 +244,30 @@ Open <http://127.0.0.1:8123/>.
 
 ### Browser tests
 
-The repository includes a mock Apps Script server and a headless-Chrome
-end-to-end test:
+The repository includes helper checks, a mock Apps Script server, and a
+headless-Chrome end-to-end test. Run the pure helper checks first:
 
 ```powershell
-# terminal 1
-node scripts/mock-server.mjs 8124
+node scripts/unit.mjs
+```
 
-# terminal 2
+The e2e test starts its own mock server, so it needs only the static server
+running:
+
+```powershell
 node scripts/e2e.mjs
 ```
 
 The e2e test configures the sync settings, records spending and earnings,
-checks the graph, adds/removes a category, and exercises the offline queue.
+records a back-dated earning, checks both months in the graph, toggles the
+language, adds/removes a category, and exercises the offline queue.
 Screenshots land in `scripts/out/` (git-ignored).
+
+You can also run the mock by hand:
+
+```powershell
+node scripts/mock-server.mjs 8124
+```
 
 `scripts/smoke.mjs` takes screenshots of every screen without configuring sync.
 

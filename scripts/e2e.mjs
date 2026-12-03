@@ -9,10 +9,36 @@ import path from 'node:path';
 const appBase = process.argv[2] || 'http://127.0.0.1:8123/';
 const chrome = process.argv[3] || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const port = 9334;
+const mockPort = 8125;
+const mockUrl = `http://127.0.0.1:${mockPort}/exec`;
 
 const profile = await mkdtemp(path.join(tmpdir(), 'zhangben-e2e-'));
 const outDir = path.resolve('scripts/out');
 await mkdir(outDir, { recursive: true });
+
+const mock = spawn(process.execPath, ['scripts/mock-server.mjs', String(mockPort)], {
+  cwd: process.cwd(),
+  stdio: 'ignore'
+});
+process.on('exit', () => {
+  try {
+    mock.kill();
+  } catch (err) {
+    // already gone
+  }
+});
+
+for (let i = 0; i < 60; i++) {
+  try {
+    const response = await fetch(
+      `${mockUrl}?token=test-token-1234&action=ping&callback=cb`
+    );
+    if (response.ok) break;
+  } catch (err) {
+    // not ready yet
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
 
 const child = spawn(chrome, [
   '--headless=new',
@@ -171,7 +197,7 @@ try {
   // ---------- configure sync ----------
   await evaluate("document.querySelector('details.advanced').open = true");
   await setInput('input[aria-label="表格链接"]', 'https://docs.google.com/spreadsheets/d/mock/edit');
-  await setInput('input[aria-label="Apps Script 链接"]', 'http://127.0.0.1:8124/exec');
+  await setInput('input[aria-label="Apps Script 链接"]', mockUrl);
   await setInput('input[aria-label="同步密码"]', 'test-token-1234');
   await click('.submit-bar .submit-btn');
   await sleep(2200);
@@ -229,6 +255,48 @@ try {
   assert(graphText.includes('S$88.00'), 'graph total is 88');
   steps.graph = 'ok';
   await shot('e2e-graph');
+
+  // ---------- back-dated earnings create a past month ----------
+  await goto('#/earn');
+  await sleep(700);
+  await setInput('input.date-input', '2026-11-15');
+  await setInput('input[aria-label="金额"]', '50');
+  await click('.form-card .submit-btn');
+  await sleep(2800);
+  assert((await evaluate('location.hash')) === '#/home', 'back-dated earnings navigate home');
+  const homeAfterBackdate = await text();
+  assert(homeAfterBackdate.includes('S$88.00'), 'current month earnings stay 88');
+  assert(homeAfterBackdate.includes('S$75.50'), 'current month profit stays 75.50');
+
+  await goto('#/graph');
+  await sleep(1200);
+  const hasPastMonth = await evaluate(
+    "[...document.querySelectorAll('.month-select option')].some((o) => o.value === '11/26')"
+  );
+  assert(hasPastMonth, 'month selector lists the new 11/26 tab');
+  await evaluate(
+    "(() => { const s = document.querySelector('.month-select'); s.value = '11/26'; s.dispatchEvent(new Event('change')); })()"
+  );
+  await sleep(1600);
+  const pastGraph = await text();
+  assert(pastGraph.includes('S$50.00'), 'past month graph total is 50');
+  const pastBars = await evaluate('document.querySelectorAll(".chart-col").length');
+  assert(pastBars === 30, 'November chart has 30 days, got ' + pastBars);
+  steps.backdatedEarnings = 'ok';
+  await shot('e2e-graph-past-month');
+
+  // ---------- language toggle ----------
+  await goto('#/setup');
+  await sleep(1400);
+  await evaluate("document.querySelectorAll('.segmented .segment')[1].click()");
+  await sleep(1400);
+  const englishText = await text();
+  assert(englishText.includes('Set Up'), 'English toggle renders English');
+  await evaluate("document.querySelectorAll('.segmented .segment')[0].click()");
+  await sleep(1400);
+  const chineseText = await text();
+  assert(chineseText.includes('设置'), 'Chinese toggle renders Chinese');
+  steps.languageToggle = 'ok';
 
   // ---------- categories ----------
   await goto('#/setup');
@@ -319,5 +387,6 @@ console.log(JSON.stringify({ steps, errors, logs, finalText: await text() }, nul
 
 ws.close();
 child.kill();
+mock.kill();
 await sleep(300);
 process.exit(errors.length ? 1 : 0);

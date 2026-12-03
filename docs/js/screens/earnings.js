@@ -112,6 +112,12 @@ export async function earningsScreen(ctx) {
   updateTarget();
 
   submitBtn.addEventListener('click', async () => {
+    if (!ctx.configured()) {
+      ctx.toast(ctx.t('syncNotConfigured'), 'info');
+      ctx.navigate('setup');
+      return;
+    }
+
     const date = dateInput.value;
     if (!date) {
       ctx.toast(ctx.t('invalidDate'), 'error');
@@ -136,25 +142,38 @@ export async function earningsScreen(ctx) {
     const original = submitBtn.textContent;
     submitBtn.textContent = ctx.t('syncing');
 
-    await ctx.applyEarning(month, date, amount, mode);
-    await ctx.enqueue(
-      'upsertEarning',
-      { month: month, opId: opId, date: date, amount: amount, mode: mode },
-      opId
-    );
-    const result = await ctx.flushOutbox();
+    let queued = false;
+    try {
+      await ctx.applyEarning(month, date, amount, mode);
+      await ctx.enqueue(
+        'upsertEarning',
+        { month: month, opId: opId, date: date, amount: amount, mode: mode },
+        opId
+      );
+      queued = true;
+    } catch (err) {
+      ctx.toast(ctx.errorText(err), 'error');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = original;
+    }
+    if (!queued) return;
 
-    submitBtn.disabled = false;
-    submitBtn.textContent = original;
+    let result = null;
+    try {
+      result = await ctx.flushOutbox();
+    } catch (err) {
+      ctx.toast(ctx.errorText(err), 'error');
+    }
 
-    if (!ctx.state.online) {
-      ctx.toast(ctx.t('offlineQueued'), 'info');
-    } else if (result && result.ok) {
+    if (result && result.ok) {
       if (month !== ctx.state.currentMonth) {
         ctx.toast(ctx.t('savedTo') + ' ' + month, 'ok');
       } else {
         ctx.toast(ctx.t('earningSaved'), 'ok');
       }
+    } else if (!ctx.state.online || (result && result.reason === 'offline')) {
+      ctx.toast(ctx.t('offlineQueued'), 'info');
     }
 
     ctx.navigate('home');

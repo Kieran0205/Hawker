@@ -986,23 +986,6 @@ button:disabled {
   }
 }
 
-@media (orientation: landscape) {
-  .chart {
-    gap: 2px;
-    padding-left: 10px;
-    padding-right: 10px;
-  }
-
-  .chart-col {
-    width: 23px;
-    flex-basis: 23px;
-  }
-
-  .bar {
-    width: 14px;
-  }
-}
-
 .chart-panel {
   padding: 4px 0 12px;
 }
@@ -1068,6 +1051,54 @@ button:disabled {
   font-size: 0.7rem;
   color: var(--muted);
   padding: 4px 16px 0;
+}
+
+/* These overrides come after the base chart rules so they actually win. */
+@media (orientation: portrait) {
+  /* Fit all days on screen so a mid-month bar is never off-screen. Rotating
+     the phone gives the larger landscape version with value labels. */
+  .chart-scroll {
+    overflow-x: visible;
+  }
+
+  .chart {
+    min-width: 0;
+    gap: 2px;
+    padding: 26px 6px 0;
+  }
+
+  .chart-col {
+    width: auto;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .bar {
+    width: 60%;
+    max-width: 10px;
+  }
+
+  .bar-value {
+    display: none;
+  }
+}
+
+@media (orientation: landscape) {
+  .chart {
+    min-width: 0;
+    gap: 2px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .chart-col {
+    width: 23px;
+    flex: 0 0 23px;
+  }
+
+  .bar {
+    width: 14px;
+  }
 }
 
 /* ------------------------------------------------------------------ */

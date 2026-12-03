@@ -183,6 +183,12 @@ export async function spendingScreen(ctx) {
   }
 
   submitBtn.addEventListener('click', async () => {
+    if (!ctx.configured()) {
+      ctx.toast(ctx.t('syncNotConfigured'), 'info');
+      ctx.navigate('setup');
+      return;
+    }
+
     const entries = [];
     let invalid = false;
     for (const input of root.querySelectorAll('input.amount-input')) {
@@ -210,22 +216,35 @@ export async function spendingScreen(ctx) {
     const original = submitBtn.textContent;
     submitBtn.textContent = ctx.t('syncing');
 
-    await ctx.applySpending(month, entries);
-    const items = entries.map((entry) => ({
-      opId: ctx.api.newOpId(),
-      category: entry.category,
-      amount: entry.amount
-    }));
-    await ctx.enqueue('appendSpending', { month: month, items: items }, ctx.api.newOpId());
+    let queued = false;
+    try {
+      await ctx.applySpending(month, entries);
+      const items = entries.map((entry) => ({
+        opId: ctx.api.newOpId(),
+        category: entry.category,
+        amount: entry.amount
+      }));
+      await ctx.enqueue('appendSpending', { month: month, items: items }, ctx.api.newOpId());
+      queued = true;
+    } catch (err) {
+      ctx.toast(ctx.errorText(err), 'error');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = original;
+    }
+    if (!queued) return;
 
-    const result = await ctx.flushOutbox();
-    submitBtn.disabled = false;
-    submitBtn.textContent = original;
+    let result = null;
+    try {
+      result = await ctx.flushOutbox();
+    } catch (err) {
+      ctx.toast(ctx.errorText(err), 'error');
+    }
 
-    if (!ctx.state.online) {
-      ctx.toast(ctx.t('offlineQueued'), 'info');
-    } else if (result && result.ok) {
+    if (result && result.ok) {
       ctx.toast(ctx.t('spendSaved'), 'ok');
+    } else if (!ctx.state.online || (result && result.reason === 'offline')) {
+      ctx.toast(ctx.t('offlineQueued'), 'info');
     }
 
     ctx.state.detailsMonth = month;
