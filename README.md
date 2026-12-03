@@ -34,6 +34,7 @@ Hawker/
         spending.js
         earnings.js
         details.js
+        category.js
         graph.js
         setup.js
     icons/
@@ -209,6 +210,8 @@ On each phone:
 - **支出**: enter an amount for a category and submit. The Sheet should get a
   new value in that category's column, and the app should show the Details page.
 - **收入**: submit today's earnings. Home should update `做 / 用 / 赚`.
+- **详情**: tap a category, then tap an entry to change or delete it. The Sheet
+  cell and the month totals should update.
 - **图表**: rotate the phone to landscape. In portrait the app shows
   `请横放手机查看图表`.
 - **Offline**: turn on Airplane Mode, record an amount, and turn it back on.
@@ -241,6 +244,14 @@ In **设置 → 类别**:
 The server adds/removes the matching summary row and rebuilds the `用`/`做`/`赚`
 formulas.
 
+### 7.1 Individual entries
+
+In **详情**, tap a category to open its entries for the selected month, numbered
+in Sheet order. Tap an amount to change it, or use the trash icon to delete it
+(with confirmation). Deleting clears only that category's cell — a Sheet row is
+shared by all categories. Edits and deletes work offline and queue like any
+other write.
+
 ---
 
 ## 8. Local development
@@ -272,8 +283,9 @@ node scripts/e2e.mjs
 
 The e2e test configures the sync settings, records spending and earnings,
 records a back-dated earning, records spending against a past month, checks
-both months in the graph, toggles the language, adds/removes a category, and
-exercises the offline queue.
+both months in the graph, opens a category and edits/deletes an entry, repeats
+an edit offline, toggles the language, adds/removes a category, and exercises
+the offline queue.
 Screenshots land in `scripts/out/` (git-ignored).
 
 You can also run the mock by hand:

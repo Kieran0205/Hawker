@@ -120,6 +120,9 @@ function route_(action, payload) {
     case 'ensureMonth': return ensureMonth_(payload.month);
     case 'getMonth': return getMonth_(payload.month);
     case 'appendSpending': return appendSpending_(payload);
+    case 'getCategory': return getCategory_(payload.month, payload.category);
+    case 'updateSpending': return updateSpending_(payload);
+    case 'deleteSpending': return deleteSpending_(payload);
     case 'upsertEarning': return upsertEarning_(payload);
     case 'addCategory': return addCategory_(payload);
     case 'removeCategory': return removeCategory_(payload);
@@ -552,6 +555,149 @@ function appendSpending_(payload) {
     // a snapshot lets the app skip a follow-up getMonth round trip.
     SpreadsheetApp.flush();
     return { appended: appended, snapshot: snapshot_(sheet) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function round2_(value) {
+  return Math.round(Number(value) * 100) / 100;
+}
+
+function categoryColumn_(sheet, category) {
+  const name = String(category || '').trim();
+  const index = readCategories_(sheet).indexOf(name);
+  if (index < 0) throw new Error('CATEGORY_NOT_FOUND');
+  return index + 2;
+}
+
+function getCategory_(month, category) {
+  validateMonth_(month);
+  const name = String(category || '').trim();
+  if (!name) throw new Error('MISSING_CATEGORY');
+
+  const sheet = getSs_().getSheetByName(month);
+  if (!sheet) {
+    return {
+      missing: true,
+      month: month,
+      category: name,
+      items: [],
+      total: 0,
+      count: 0
+    };
+  }
+
+  const col = categoryColumn_(sheet, name);
+  const lastRow = Math.max(sheet.getLastRow(), 1);
+  const items = [];
+  if (lastRow >= 2) {
+    const values = sheet.getRange(2, col, lastRow - 1, 1).getValues();
+    for (let i = 0; i < values.length; i++) {
+      const raw = values[i][0];
+      if (raw === '' || raw === null || raw === undefined) continue;
+      const amount = Number(raw);
+      if (!isFinite(amount) || amount <= 0) continue;
+      items.push({ row: i + 2, amount: round2_(amount) });
+    }
+  }
+
+  const total = items.reduce(function (sum, item) { return sum + item.amount; }, 0);
+  return {
+    missing: false,
+    month: month,
+    category: name,
+    items: items,
+    total: round2_(total),
+    count: items.length
+  };
+}
+
+function updateSpending_(payload) {
+  const month = payload.month;
+  const category = String(payload.category || '').trim();
+  const opId = String(payload.opId || '');
+  const row = Number(payload.row);
+  const amount = Number(payload.amount);
+  const expected = Number(payload.expected);
+
+  validateMonth_(month);
+  if (!category) throw new Error('MISSING_CATEGORY');
+  if (!opId) throw new Error('MISSING_OP_ID');
+  if (!isFinite(row) || row < 2 || Math.floor(row) !== row) throw new Error('INVALID_ROW');
+  if (!isFinite(amount) || amount <= 0) throw new Error('INVALID_AMOUNT');
+  if (!isFinite(expected) || expected <= 0) throw new Error('INVALID_ROW');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    ensureMonthUnlocked_(month);
+    const sheet = getSs_().getSheetByName(month);
+    const log = ensureLogSheet_();
+    if (isLogged_(log, opId)) return { skipped: true, snapshot: snapshot_(sheet) };
+
+    const col = categoryColumn_(sheet, category);
+    if (row > sheet.getMaxRows()) throw new Error('ROW_CHANGED');
+    const current = Number(sheet.getRange(row, col).getValue());
+    if (!isFinite(current) || Math.abs(round2_(current) - round2_(expected)) > 0.001) {
+      throw new Error('ROW_CHANGED');
+    }
+
+    sheet.getRange(row, col).setValue(round2_(amount));
+    logOp_(log, opId, 'updateSpending', month, category + '=' + row + ':' + expected + '->' + amount);
+    SpreadsheetApp.flush();
+    return {
+      ok: true,
+      month: month,
+      category: category,
+      row: row,
+      amount: round2_(amount),
+      snapshot: snapshot_(sheet)
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteSpending_(payload) {
+  const month = payload.month;
+  const category = String(payload.category || '').trim();
+  const opId = String(payload.opId || '');
+  const row = Number(payload.row);
+  const expected = Number(payload.expected);
+
+  validateMonth_(month);
+  if (!category) throw new Error('MISSING_CATEGORY');
+  if (!opId) throw new Error('MISSING_OP_ID');
+  if (!isFinite(row) || row < 2 || Math.floor(row) !== row) throw new Error('INVALID_ROW');
+  if (!isFinite(expected) || expected <= 0) throw new Error('INVALID_ROW');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    ensureMonthUnlocked_(month);
+    const sheet = getSs_().getSheetByName(month);
+    const log = ensureLogSheet_();
+    if (isLogged_(log, opId)) return { skipped: true, snapshot: snapshot_(sheet) };
+
+    const col = categoryColumn_(sheet, category);
+    if (row > sheet.getMaxRows()) throw new Error('ROW_CHANGED');
+    const current = Number(sheet.getRange(row, col).getValue());
+    if (!isFinite(current) || Math.abs(round2_(current) - round2_(expected)) > 0.001) {
+      throw new Error('ROW_CHANGED');
+    }
+
+    sheet.getRange(row, col).clearContent();
+    logOp_(log, opId, 'deleteSpending', month, category + '=' + row + ':' + expected);
+    SpreadsheetApp.flush();
+    return {
+      ok: true,
+      month: month,
+      category: category,
+      row: row,
+      deleted: round2_(expected),
+      snapshot: snapshot_(sheet)
+    };
   } finally {
     lock.releaseLock();
   }

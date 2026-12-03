@@ -102,11 +102,18 @@ Reads the **current month** tab.
 ### 3.4 详情 / Details
 
 - Month dropdown listing existing `MM/YY` tabs, newest first.
-- Read-only.
 - Shows only the category spending table: `类别 | 金额`.
-- **No** 做 / 用 / 赚 totals on this page.
+- Tapping a category opens **类别明细 / Category entries** for that month:
+  - Numbered list of the individual amounts in that category's Sheet column.
+  - Header shows the category, month, entry count and total.
+  - Tap an entry to edit its amount or delete it. Delete clears only that
+    category's cell, because a Sheet row is shared by all categories.
+  - Edits/deletes are queued like appends, update the cached totals
+    optimistically, and are verified against the expected amount on the server
+    (`ROW_CHANGED` if the Sheet was changed elsewhere).
+- **No** 做 / 用 / 赚 totals on the Details page.
 - Past month tabs are never modified by viewing.
-- Home button.
+- Home button; the category page returns to Details with the same month.
 
 ### 3.5 图表 / Graph
 
@@ -286,6 +293,9 @@ A single token-protected router, called by the PWA over **JSONP GET**:
 | `ensureMonth` | `month` | Existing or newly copied month tab |
 | `getMonth` | `month` | Categories, summary, totals, earnings rows |
 | `appendSpending` | `month`, `items[]` (`opId`, `category`, `amount`) | Appended rows |
+| `getCategory` | `month`, `category` | Numbered individual amounts (`row`, `amount`), total, count |
+| `updateSpending` | `month`, `category`, `row`, `amount`, `expected`, `opId` | Updated cell; `ROW_CHANGED` if `expected` no longer matches |
+| `deleteSpending` | `month`, `category`, `row`, `expected`, `opId` | Cleared cell (rows are shared by categories) |
 | `upsertEarning` | `month`, `opId`, `date`, `amount`, `mode` | Updated/inserted earnings row |
 | `addCategory` | `month`, `opId`, `name`, `scope` | New column + summary row |
 | `removeCategory` | `month`, `opId`, `name`, `scope` | Deleted column + summary row |
@@ -362,6 +372,7 @@ IndexedDB stores (small built-in wrapper, no library):
 |---|---|---|
 | `settings` | `key` | `key`, `value` |
 | `months` | `month` | `month`, `data` (categories, summary, totals, earnings), `fetchedAt` |
+| `categoryItems` | `"MM/YY\|category"` | `key`, `data` (items, total, count), `fetchedAt` |
 | `outbox` | `opId` | `opId`, `action`, `payload`, `status`, `createdAt`, `error` |
 
 - Settings include `language`, `sheetUrl`, `syncUrl`, `syncToken`, and the
@@ -426,7 +437,7 @@ IndexedDB stores (small built-in wrapper, no library):
 - Home: summary cards, buttons, daily earnings table.
 - Spending: category list, repeated amount inputs, submit.
 - Earnings: unrestricted past date picker, target month display, amount, 累加/替换, submit.
-- Details: month dropdown, read-only category table.
+- Details: month dropdown, category table, tap a category to edit or delete its entries.
 - Graph: month dropdown, bar chart, labels, landscape prompt.
 - Set Up: language, Sheet link, template reminder, category +/−, advanced sync settings.
 
@@ -493,7 +504,7 @@ IndexedDB stores (small built-in wrapper, no library):
 | Duplicate dates | Toggle on Earnings page: 替换 (default) / 累加 |
 | Future earnings | Blocked |
 | 做 / 用 / 赚 | Bar totals above; Home's three cards |
-| Details | Read-only category table only |
+| Details | Category totals; tap a category for editable entries |
 | Graph | Daily earnings bars, month selector, landscape |
 | Earnings table | `日期 | 金额`, right of summary |
 | Categories | Editable in Set Up; add after 其他; remove with confirmation |

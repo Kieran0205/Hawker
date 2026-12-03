@@ -10,13 +10,18 @@ const CATEGORIES = [
   '味精', '麦（工钱）', '唐山', '鸡蛋', '娜', '洗碗剂', '其他'
 ];
 
+function newMonth(categories) {
+  return {
+    summary: Object.fromEntries(categories.map((name) => [name, 0])),
+    columns: Object.fromEntries(categories.map((name) => [name, []])),
+    earnings: []
+  };
+}
+
 const store = {
   categories: CATEGORIES.slice(),
   months: {
-    '12/26': {
-      summary: Object.fromEntries(CATEGORIES.map((name) => [name, 0])),
-      earnings: []
-    }
+    '12/26': newMonth(CATEGORIES)
   },
   log: new Set()
 };
@@ -56,12 +61,26 @@ function ensureMonth(month) {
   const key = String(month || '');
   if (!/^\d{2}\/\d{2}$/.test(key)) throw new Error('INVALID_MONTH');
   if (!store.months[key]) {
-    store.months[key] = {
-      summary: Object.fromEntries(store.categories.map((name) => [name, 0])),
-      earnings: []
-    };
+    store.months[key] = newMonth(store.categories);
   }
   return key;
+}
+
+function monthColumns(monthRow, category) {
+  if (!monthRow.columns) monthRow.columns = {};
+  if (!Array.isArray(monthRow.columns[category])) monthRow.columns[category] = [];
+  return monthRow.columns[category];
+}
+
+function categoryItems(monthRow, category) {
+  const columns = monthColumns(monthRow, category);
+  const items = [];
+  for (let i = 0; i < columns.length; i++) {
+    const amount = Number(columns[i]);
+    if (!isFinite(amount) || amount <= 0) continue;
+    items.push({ row: i + 2, amount: round2(amount) });
+  }
+  return items;
 }
 
 function handle(action, payload) {
@@ -90,11 +109,100 @@ function handle(action, payload) {
         if (store.log.has(item.opId)) continue;
         if (!store.categories.includes(item.category)) throw new Error('CATEGORY_NOT_FOUND');
         if (!(Number(item.amount) > 0)) throw new Error('INVALID_ITEM');
+        monthColumns(row, item.category).push(round2(item.amount));
         row.summary[item.category] = round2((row.summary[item.category] || 0) + Number(item.amount));
         store.log.add(item.opId);
         appended++;
       }
       return { appended, snapshot: monthData(month) };
+    }
+
+    case 'getCategory': {
+      const month = String(payload.month || '');
+      const category = String(payload.category || '').trim();
+      if (!/^\d{2}\/\d{2}$/.test(month)) throw new Error('INVALID_MONTH');
+      if (!category) throw new Error('MISSING_CATEGORY');
+      const monthRow = store.months[month];
+      if (!monthRow) {
+        return { missing: true, month, category, items: [], total: 0, count: 0 };
+      }
+      if (!store.categories.includes(category)) throw new Error('CATEGORY_NOT_FOUND');
+      const items = categoryItems(monthRow, category);
+      const total = round2(items.reduce((sum, item) => sum + item.amount, 0));
+      return { missing: false, month, category, items, total, count: items.length };
+    }
+
+    case 'updateSpending': {
+      const month = ensureMonth(payload.month);
+      const monthRow = store.months[month];
+      const category = String(payload.category || '').trim();
+      const opId = String(payload.opId || '');
+      if (!category) throw new Error('MISSING_CATEGORY');
+      if (!opId) throw new Error('MISSING_OP_ID');
+      if (store.log.has(opId)) return { skipped: true, snapshot: monthData(month) };
+      const rowNumber = Number(payload.row);
+      const amount = Number(payload.amount);
+      const expected = Number(payload.expected);
+      if (!(rowNumber >= 2)) throw new Error('INVALID_ROW');
+      if (!(amount > 0)) throw new Error('INVALID_AMOUNT');
+      const columns = monthColumns(monthRow, category);
+      const index = rowNumber - 2;
+      const current = Number(columns[index] || 0);
+      if (
+        !isFinite(current) ||
+        Math.abs(round2(current) - round2(expected)) > 0.001
+      ) {
+        throw new Error('ROW_CHANGED');
+      }
+      columns[index] = round2(amount);
+      monthRow.summary[category] = round2(
+        (monthRow.summary[category] || 0) + (amount - current)
+      );
+      store.log.add(opId);
+      return {
+        ok: true,
+        month,
+        category,
+        row: rowNumber,
+        amount: round2(amount),
+        snapshot: monthData(month)
+      };
+    }
+
+    case 'deleteSpending': {
+      const month = ensureMonth(payload.month);
+      const monthRow = store.months[month];
+      const category = String(payload.category || '').trim();
+      const opId = String(payload.opId || '');
+      if (!category) throw new Error('MISSING_CATEGORY');
+      if (!opId) throw new Error('MISSING_OP_ID');
+      if (store.log.has(opId)) return { skipped: true, snapshot: monthData(month) };
+      const rowNumber = Number(payload.row);
+      const expected = Number(payload.expected);
+      if (!(rowNumber >= 2)) throw new Error('INVALID_ROW');
+      if (!(expected > 0)) throw new Error('INVALID_ROW');
+      const columns = monthColumns(monthRow, category);
+      const index = rowNumber - 2;
+      const current = Number(columns[index] || 0);
+      if (
+        !isFinite(current) ||
+        Math.abs(round2(current) - round2(expected)) > 0.001
+      ) {
+        throw new Error('ROW_CHANGED');
+      }
+      columns[index] = 0;
+      monthRow.summary[category] = round2(
+        (monthRow.summary[category] || 0) - current
+      );
+      store.log.add(opId);
+      return {
+        ok: true,
+        month,
+        category,
+        row: rowNumber,
+        deleted: round2(current),
+        snapshot: monthData(month)
+      };
     }
 
     case 'upsertEarning': {
@@ -126,6 +234,7 @@ function handle(action, payload) {
       if (store.categories.includes(name)) throw new Error('CATEGORY_EXISTS');
       store.categories.push(name);
       store.months[month].summary[name] = 0;
+      monthColumns(store.months[month], name);
       return { ok: true, name, scope: payload.scope, snapshot: monthData(month) };
     }
 
@@ -136,6 +245,7 @@ function handle(action, payload) {
       if (index < 0) throw new Error('CATEGORY_NOT_FOUND');
       store.categories.splice(index, 1);
       delete store.months[month].summary[name];
+      if (store.months[month].columns) delete store.months[month].columns[name];
       return { ok: true, name, scope: payload.scope, snapshot: monthData(month) };
     }
 

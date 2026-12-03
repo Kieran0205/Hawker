@@ -1,11 +1,12 @@
 // Minimal IndexedDB wrapper. Stores:
-//   settings  { key, value }
-//   months    { month, data, fetchedAt }
-//   outbox    { opId, action, payload, status, createdAt, error }
+//   settings      { key, value }
+//   months        { month, data, fetchedAt }
+//   categoryItems { key, data, fetchedAt }   key = "MM/YY|category"
+//   outbox        { opId, action, payload, status, createdAt, error }
 
 const DB_NAME = 'zhangben';
-const DB_VERSION = 1;
-const STORES = ['settings', 'months', 'outbox'];
+const DB_VERSION = 2;
+const STORES = ['settings', 'months', 'categoryItems', 'outbox'];
 
 let openPromise = null;
 
@@ -21,7 +22,13 @@ function openDB() {
       const db = request.result;
       for (const name of STORES) {
         if (!db.objectStoreNames.contains(name)) {
-          db.createObjectStore(name, { keyPath: name === 'settings' ? 'key' : name === 'months' ? 'month' : 'opId' });
+          const keyPath =
+            name === 'settings' || name === 'categoryItems'
+              ? 'key'
+              : name === 'months'
+                ? 'month'
+                : 'opId';
+          db.createObjectStore(name, { keyPath });
         }
       }
     };
@@ -96,6 +103,33 @@ export const db = {
 
   async clearMonths() {
     await run('months', 'readwrite', (store) => store.clear());
+  },
+
+  async getCategoryItems(key) {
+    return run('categoryItems', 'readonly', (store) => store.get(key));
+  },
+
+  async putCategoryItems(key, data, fetchedAt = Date.now()) {
+    await run('categoryItems', 'readwrite', (store) =>
+      store.put({ key, data, fetchedAt })
+    );
+  },
+
+  async deleteCategoryItems(key) {
+    await run('categoryItems', 'readwrite', (store) => store.delete(key));
+  },
+
+  async clearCategoryItemsForMonth(month) {
+    const prefix = month + '|';
+    await run('categoryItems', 'readwrite', (store) => {
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (String(cursor.key).indexOf(prefix) === 0) cursor.delete();
+        cursor.continue();
+      };
+    });
   },
 
   async getOutbox() {

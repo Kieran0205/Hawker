@@ -1,5 +1,6 @@
 import {
   h,
+  icon,
   screenHeader,
   emptyState,
   formatMoney,
@@ -62,17 +63,35 @@ export async function detailsScreen(ctx) {
     h(
       'tbody',
       null,
-      summary.map((row) =>
-        h('tr', null,
+      summary.map((row) => {
+        const open = () => ctx.openCategory(selected, row.name);
+        return h(
+          'tr',
+          {
+            class: 'detail-link',
+            role: 'button',
+            tabindex: '0',
+            'aria-label': ctx.cat(row.name),
+            onclick: open,
+            onkeydown: (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                open();
+              }
+            }
+          },
           h('td', { class: 'col-category' },
             h('span', { class: 'category-main' }, ctx.cat(row.name)),
             ctx.cat(row.name) !== row.name
               ? h('span', { class: 'category-sub' }, row.name)
               : null
           ),
-          h('td', { class: 'col-amount' }, formatMoney(row.amount))
-        )
-      )
+          h('td', { class: 'col-amount' },
+            h('span', { class: 'row-amount' }, formatMoney(row.amount)),
+            icon('chevron', 'row-chevron')
+          )
+        );
+      })
     )
   );
 

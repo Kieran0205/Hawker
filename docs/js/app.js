@@ -14,6 +14,7 @@ import { homeScreen } from './screens/home.js';
 import { spendingScreen } from './screens/spending.js';
 import { earningsScreen } from './screens/earnings.js';
 import { detailsScreen } from './screens/details.js';
+import { categoryScreen } from './screens/category.js';
 import { graphScreen } from './screens/graph.js';
 import { setupScreen } from './screens/setup.js';
 
@@ -22,6 +23,7 @@ const SCREENS = {
   spend: spendingScreen,
   earn: earningsScreen,
   details: detailsScreen,
+  category: categoryScreen,
   graph: graphScreen,
   setup: setupScreen
 };
@@ -53,6 +55,8 @@ const state = {
   lastSyncError: '',
   spendMonth: '',
   detailsMonth: '',
+  categoryMonth: '',
+  categoryName: '',
   graphMonth: '',
   setupBusy: false
 };
@@ -80,6 +84,22 @@ const ctx = {
 
   navigate(route) {
     const target = '#/' + (SCREENS[route] ? route : 'home');
+    if (location.hash === target) {
+      render();
+    } else {
+      location.hash = target;
+    }
+  },
+
+  openCategory(month, category) {
+    state.categoryMonth = month;
+    state.categoryName = category;
+    state.detailsMonth = month;
+    const target =
+      '#/category?month=' +
+      encodeURIComponent(month) +
+      '&name=' +
+      encodeURIComponent(category);
     if (location.hash === target) {
       render();
     } else {
@@ -295,6 +315,194 @@ const ctx = {
     }
   },
 
+  categoryKey(month, category) {
+    return month + '|' + category;
+  },
+
+  async loadCategory(month, category) {
+    const key = ctx.categoryKey(month, category);
+    const cached = await db.getCategoryItems(key);
+    if (cached) {
+      if (Date.now() - (cached.fetchedAt || 0) > 20000) {
+        ctx.refreshCategory(month, category);
+      }
+      return cached.data;
+    }
+    if (!api.isConfigured(state.settings) || !state.online) {
+      return {
+        missing: false,
+        month: month,
+        category: category,
+        items: [],
+        total: 0,
+        count: 0,
+        incomplete: true
+      };
+    }
+    try {
+      const data = await api.getCategory(state.settings, month, category);
+      await db.putCategoryItems(key, data, Date.now());
+      state.lastSyncError = '';
+      return data;
+    } catch (err) {
+      state.lastSyncError = ctx.errorText(err);
+      return {
+        missing: false,
+        month: month,
+        category: category,
+        items: [],
+        total: 0,
+        count: 0,
+        incomplete: true,
+        error: err
+      };
+    }
+  },
+
+  async refreshCategory(month, category) {
+    const key = ctx.categoryKey(month, category);
+    if (state.refreshing[key]) return;
+    if (!api.isConfigured(state.settings) || !state.online) return;
+    state.refreshing[key] = true;
+    try {
+      const outbox = await db.getOutbox();
+      const hasLocalWrites = outbox.some(
+        (entry) =>
+          entry.payload &&
+          entry.payload.month === month &&
+          entry.status !== 'synced' &&
+          (entry.payload.category === category ||
+            (entry.action === 'appendSpending' &&
+              (entry.payload.items || []).some((item) => item.category === category)))
+      );
+      if (hasLocalWrites) return;
+
+      const data = await api.getCategory(state.settings, month, category);
+      await db.putCategoryItems(key, data, Date.now());
+      state.lastSyncError = '';
+      if (
+        state.route === 'category' &&
+        state.categoryMonth === month &&
+        state.categoryName === category &&
+        window.scrollY < 80
+      ) {
+        render();
+      }
+    } catch (err) {
+      state.lastSyncError = ctx.errorText(err);
+    } finally {
+      delete state.refreshing[key];
+    }
+  },
+
+  async pendingCategoryItems(month, category) {
+    const all = await db.getOutbox();
+    const out = [];
+    for (const entry of all) {
+      if (entry.action !== 'appendSpending' || entry.status !== 'pending') continue;
+      if (!entry.payload || entry.payload.month !== month) continue;
+      for (const item of entry.payload.items || []) {
+        if (item.category === category) {
+          out.push({
+            row: 0,
+            amount: round2(item.amount),
+            pending: true,
+            opId: item.opId
+          });
+        }
+      }
+    }
+    return out;
+  },
+
+  async adjustMonthCategory(month, category, delta) {
+    const cached = await db.getMonth(month);
+    if (!cached) return null;
+    const data = clone(cached.data);
+    if (!data.summary) data.summary = [];
+    let row = data.summary.find((item) => item.name === category);
+    if (!row) {
+      row = { name: category, amount: 0 };
+      data.summary.push(row);
+    }
+    row.amount = round2(row.amount + delta);
+    data.totals = data.totals || { earn: 0, spend: 0, profit: 0 };
+    data.totals.spend = round2((data.totals.spend || 0) + delta);
+    data.totals.profit = round2((data.totals.earn || 0) - data.totals.spend);
+    await db.putMonth(month, data, Date.now());
+    return data;
+  },
+
+  async applyCategoryItemEdit(month, category, row, oldAmount, newAmount) {
+    const key = ctx.categoryKey(month, category);
+    const cached = await db.getCategoryItems(key);
+    if (cached) {
+      const data = clone(cached.data);
+      const item = (data.items || []).find((entry) => entry.row === row);
+      if (item) item.amount = round2(newAmount);
+      data.total = round2(
+        (data.items || []).reduce((sum, entry) => sum + entry.amount, 0)
+      );
+      data.count = (data.items || []).length;
+      await db.putCategoryItems(key, data, Date.now());
+    }
+    await ctx.adjustMonthCategory(month, category, newAmount - oldAmount);
+  },
+
+  async applyCategoryItemDelete(month, category, row, amount) {
+    const key = ctx.categoryKey(month, category);
+    const cached = await db.getCategoryItems(key);
+    if (cached) {
+      const data = clone(cached.data);
+      data.items = (data.items || []).filter((entry) => entry.row !== row);
+      data.total = round2(
+        data.items.reduce((sum, entry) => sum + entry.amount, 0)
+      );
+      data.count = data.items.length;
+      await db.putCategoryItems(key, data, Date.now());
+    }
+    await ctx.adjustMonthCategory(month, category, -amount);
+  },
+
+  async updatePendingCategoryItem(itemOpId, month, category, newAmount) {
+    const all = await db.getOutbox();
+    for (const entry of all) {
+      if (entry.action !== 'appendSpending' || entry.status !== 'pending') continue;
+      if (!entry.payload || entry.payload.month !== month) continue;
+      const items = (entry.payload.items || []).slice();
+      const index = items.findIndex((item) => item.opId === itemOpId);
+      if (index < 0) continue;
+      const oldAmount = Number(items[index].amount);
+      items[index] = { ...items[index], amount: round2(newAmount) };
+      await db.putOutbox({ ...entry, payload: { ...entry.payload, items: items } });
+      await ctx.adjustMonthCategory(month, category, newAmount - oldAmount);
+      return true;
+    }
+    return false;
+  },
+
+  async deletePendingCategoryItem(itemOpId, month, category) {
+    const all = await db.getOutbox();
+    for (const entry of all) {
+      if (entry.action !== 'appendSpending' || entry.status !== 'pending') continue;
+      if (!entry.payload || entry.payload.month !== month) continue;
+      const items = entry.payload.items || [];
+      const index = items.findIndex((item) => item.opId === itemOpId);
+      if (index < 0) continue;
+      const amount = Number(items[index].amount);
+      const next = items.filter((item) => item.opId !== itemOpId);
+      if (next.length) {
+        await db.putOutbox({ ...entry, payload: { ...entry.payload, items: next } });
+      } else {
+        await db.deleteOutbox(entry.opId);
+      }
+      await ctx.adjustMonthCategory(month, category, -amount);
+      await ctx.refreshPending();
+      return true;
+    }
+    return false;
+  },
+
   async applySpending(month, entries) {
     const cached = await db.getMonth(month);
     const base = cached ? clone(cached.data) : ctx.emptyData(month);
@@ -410,7 +618,20 @@ const ctx = {
             state.lastSyncError = ctx.errorText(err);
             const code = err && err.code ? String(err.code) : '';
             const transient = code === 'NETWORK' || code === 'TIMEOUT';
-            if (!transient) {
+            if (code === 'ROW_CHANGED') {
+              // The row no longer holds the amount we expected (the Sheet was
+              // edited elsewhere). Drop the stale edit and reload the data.
+              await db.deleteOutbox(entry.opId);
+              if (entry.payload && entry.payload.month) {
+                touchedMonths.delete(entry.payload.month);
+                await db.deleteMonth(entry.payload.month);
+                if (entry.payload.category) {
+                  await db.deleteCategoryItems(
+                    ctx.categoryKey(entry.payload.month, entry.payload.category)
+                  );
+                }
+              }
+            } else if (!transient) {
               await db.putOutbox({
                 ...entry,
                 status: 'error',
@@ -436,11 +657,26 @@ const ctx = {
             // Older deployments do not return a snapshot.
             await ctx.loadMonth(month, { force: true, maxAge: 0 });
           }
+          // Category rows may have changed; fetch them again when opened.
+          await db.clearCategoryItemsForMonth(month);
         }
 
         if (failure) {
           showToast(ctx.errorText(failure), 'error');
+          if (
+            failure.code === 'ROW_CHANGED' &&
+            ['category', 'details', 'home'].indexOf(state.route) >= 0
+          ) {
+            render();
+          }
           return { ok: false, error: failure, synced: synced };
+        }
+        if (
+          state.route === 'category' &&
+          touchedMonths.has(state.categoryMonth) &&
+          window.scrollY < 80
+        ) {
+          render();
         }
         return { ok: true, synced: synced };
       } finally {
@@ -477,6 +713,10 @@ const ctx = {
       SUMMARY_NOT_FOUND: zh ? '表格布局不完整（找不到 ITEM | AMT）' : 'The Sheet layout is missing the ITEM | AMT summary',
       SUMMARY_ROW_NOT_FOUND: zh ? '类别行与汇总行不一致，请检查表格' : 'The category row and summary row do not match; check the Sheet',
       INVALID_MONTH: zh ? '月份格式不正确' : 'Invalid month',
+      INVALID_ROW: zh ? '这笔记录的位置无效' : 'That entry is no longer valid',
+      ROW_CHANGED: zh
+        ? '表格里的数据已改变，请刷新后重试'
+        : 'The Sheet changed; refresh and try again',
       INVALID_ITEM: ctx.t('invalidAmount'),
       MISSING_OP_ID: zh ? '同步数据不完整，请重试' : 'The sync payload is incomplete; try again',
       NO_ITEMS: ctx.t('nothingToSubmit')
@@ -500,9 +740,18 @@ function applyLanguage() {
   document.title = translate(lang, 'appName');
 }
 
+function parseHash() {
+  const raw = String(location.hash || '').replace(/^#\/?/, '');
+  const split = raw.indexOf('?');
+  const name = (split >= 0 ? raw.slice(0, split) : raw).trim();
+  return {
+    route: SCREENS[name] ? name : 'home',
+    params: new URLSearchParams(split >= 0 ? raw.slice(split + 1) : '')
+  };
+}
+
 function routeFromHash() {
-  const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
-  return SCREENS[raw] ? raw : 'home';
+  return parseHash().route;
 }
 
 let renderToken = 0;
@@ -515,6 +764,13 @@ async function render() {
   // The spending screen may be switched to a past month. Do not let that
   // choice leak into the next visit: always start on the current month.
   if (route !== 'spend') state.spendMonth = '';
+  if (route === 'category') {
+    const params = parseHash().params;
+    const month = params.get('month');
+    const category = params.get('name');
+    if (month) state.categoryMonth = month;
+    if (category) state.categoryName = category;
+  }
   const root = document.getElementById('app');
   root.replaceChildren(loadingScreen());
   try {

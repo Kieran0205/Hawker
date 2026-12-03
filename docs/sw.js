@@ -1,6 +1,6 @@
 /* 账本 service worker — caches the app shell for offline use. */
 
-const CACHE = 'zhangben-v13';
+const CACHE = 'zhangben-v14';
 
 const ASSETS = [
   './',
@@ -12,10 +12,12 @@ const ASSETS = [
   './js/db.js',
   './js/i18n.js',
   './js/ui.js',
+  './js/version.js',
   './js/screens/home.js',
   './js/screens/spending.js',
   './js/screens/earnings.js',
   './js/screens/details.js',
+  './js/screens/category.js',
   './js/screens/graph.js',
   './js/screens/setup.js',
   './icons/icon-180.png',

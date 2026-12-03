@@ -111,6 +111,18 @@ export function appendSpending(settings, payload) {
   return call(settings, 'appendSpending', payload);
 }
 
+export function getCategory(settings, month, category) {
+  return call(settings, 'getCategory', { month, category });
+}
+
+export function updateSpending(settings, payload) {
+  return call(settings, 'updateSpending', payload);
+}
+
+export function deleteSpending(settings, payload) {
+  return call(settings, 'deleteSpending', payload);
+}
+
 export function upsertEarning(settings, payload) {
   return call(settings, 'upsertEarning', payload);
 }

@@ -990,6 +990,131 @@ button:disabled {
   font-weight: 400;
 }
 
+.detail-link {
+  cursor: pointer;
+}
+
+.detail-link:hover td,
+.detail-link:active td {
+  background: #faf6ee;
+}
+
+.detail-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.detail-link .col-amount {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.row-chevron {
+  width: 1em;
+  height: 1em;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Category detail                                                    */
+/* ------------------------------------------------------------------ */
+
+.category-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  padding: 15px 16px;
+  margin-bottom: 8px;
+}
+
+.category-total-label {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.category-total-value {
+  font-size: 1.32rem;
+  font-weight: 780;
+  font-variant-numeric: tabular-nums;
+}
+
+.category-list {
+  overflow: hidden;
+}
+
+.category-entry {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #f1ebe1;
+}
+
+.category-entry:last-child {
+  border-bottom: 0;
+}
+
+.entry-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 8px 14px 16px;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+
+.entry-index {
+  flex: 0 0 20px;
+  width: 20px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-amount {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-pending {
+  font-size: 0.62rem;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.entry-delete {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+}
+
+.entry-delete .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.entry-edit {
+  width: 1em;
+  height: 1em;
+  color: var(--muted);
+}
+
 .graph-summary {
   display: flex;
   align-items: flex-end;

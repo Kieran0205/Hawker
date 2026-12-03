@@ -408,6 +408,17 @@ try {
   steps.offlineQueue = 'ok';
   await shot('e2e-offline-details');
 
+  await click('.detail-table tbody tr.detail-link');
+  await sleep(1200);
+  const pendingCategory = await text();
+  assert(pendingCategory.includes('待同步'), 'pending entry is marked in the category page');
+  assert(pendingCategory.includes('S$3.00'), 'pending entry is listed');
+  assert(pendingCategory.includes('离线'), 'incomplete offline list is explained');
+  steps.categoryPending = 'ok';
+  await shot('e2e-category-pending');
+  await evaluate("document.querySelector('.screen-header .icon-btn').click()");
+  await sleep(800);
+
   await send('Network.emulateNetworkConditions', {
     offline: false,
     latency: 0,
@@ -549,6 +560,116 @@ try {
   assert(largeHome.includes('S$1,234,568.89'), 'large total is shown: ' + largeHome.slice(0, 200));
   steps.largeAmounts = 'ok';
   await shot('e2e-home-large-values');
+
+  // ---------- category detail: edit and delete an entry ----------
+  await goto('#/details');
+  await sleep(900);
+  await click('.detail-table tbody tr.detail-link');
+  await sleep(1500);
+  assert((await evaluate('location.hash')).indexOf('#/category') === 0, 'category route opened');
+  const categoryBefore = await text();
+  assert(categoryBefore.includes('洗碗'), 'category page shows the category');
+  assert(categoryBefore.includes('3 笔'), 'category page shows the entry count');
+  assert(categoryBefore.includes('S$16.50'), 'category page shows the total');
+  assert(categoryBefore.includes('S$12.50'), 'category page lists the first entry');
+  steps.categoryView = 'ok';
+  await shot('e2e-category');
+
+  await send('Page.reload');
+  await sleep(1400);
+  await waitFor("!!document.querySelector('.screen.category')", 15000);
+  assert(
+    (await evaluate('location.hash')).indexOf('#/category') === 0,
+    'category deep link survives a reload'
+  );
+  assert((await text()).includes('S$16.50'), 'category reload shows the entries');
+  steps.categoryReload = 'ok';
+
+  await evaluate("document.querySelectorAll('.entry-main')[0].click()");
+  await sleep(400);
+  await setInput('.dialog-input', '20.00');
+  await evaluate("document.querySelectorAll('.modal-actions .btn')[0].click()");
+  await sleep(2600);
+  const categoryEdited = await text();
+  assert(categoryEdited.includes('S$24.00'), 'edit updates the category total');
+  assert(categoryEdited.includes('S$20.00'), 'edit updates the entry amount');
+  steps.categoryEdit = 'ok';
+  await shot('e2e-category-edited');
+
+  await evaluate("document.querySelectorAll('.entry-main')[1].click()");
+  await sleep(400);
+  await evaluate("document.querySelectorAll('.modal-actions .btn')[1].click()");
+  await sleep(400);
+  await evaluate("document.querySelectorAll('.modal-actions .btn')[0].click()");
+  await sleep(2600);
+  const categoryDeleted = await text();
+  assert(categoryDeleted.includes('2 笔'), 'delete removes one entry');
+  assert(categoryDeleted.includes('S$21.00'), 'delete updates the total');
+  assert(!categoryDeleted.includes('S$3.00'), 'deleted amount is gone');
+  steps.categoryDelete = 'ok';
+  await shot('e2e-category-deleted');
+
+  await evaluate("document.querySelector('.screen-header .icon-btn').click()");
+  await sleep(1200);
+  assert((await evaluate('location.hash')) === '#/details', 'back returns to details');
+  const detailsAfterEdit = await text();
+  assert(detailsAfterEdit.includes('S$21.00'), 'details shows the edited category total');
+  steps.categoryBack = 'ok';
+
+  // ---------- offline edit flushes when reconnected ----------
+  await click('.detail-table tbody tr.detail-link');
+  await sleep(1200);
+  await send('Network.emulateNetworkConditions', {
+    offline: true,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1
+  });
+  await evaluate("window.dispatchEvent(new Event('offline'))");
+  await sleep(300);
+  await evaluate("document.querySelectorAll('.entry-main')[0].click()");
+  await sleep(400);
+  await setInput('.dialog-input', '25.00');
+  await evaluate("document.querySelectorAll('.modal-actions .btn')[0].click()");
+  await sleep(1200);
+  const offlineCategory = await text();
+  assert(offlineCategory.includes('S$26.00'), 'offline edit updates the category total');
+  const offlinePending = await evaluate(`(async () => {
+    const request = indexedDB.open('zhangben');
+    return await new Promise((resolve) => {
+      request.onsuccess = () => {
+        const tx = request.result.transaction('outbox', 'readonly');
+        const count = tx.objectStore('outbox').count();
+        count.onsuccess = () => resolve(count.result);
+      };
+    });
+  })()`);
+  assert(offlinePending === 1, 'offline edit is queued, got ' + offlinePending);
+  steps.categoryOfflineEdit = 'ok';
+
+  await send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1
+  });
+  await evaluate("window.dispatchEvent(new Event('online'))");
+  await sleep(3200);
+  const onlineCategory = await text();
+  assert(onlineCategory.includes('S$26.00'), 'offline edit syncs to the Sheet');
+  const pendingAfterCategory = await evaluate(`(async () => {
+    const request = indexedDB.open('zhangben');
+    return await new Promise((resolve) => {
+      request.onsuccess = () => {
+        const tx = request.result.transaction('outbox', 'readonly');
+        const count = tx.objectStore('outbox').count();
+        count.onsuccess = () => resolve(count.result);
+      };
+    });
+  })()`);
+  assert(pendingAfterCategory === 0, 'offline edit is cleared after flush');
+  steps.categoryOfflineFlush = 'ok';
+  await shot('e2e-category-online');
 } catch (err) {
   errors.push('TEST FAILED: ' + (err && err.stack ? err.stack : err));
 }
