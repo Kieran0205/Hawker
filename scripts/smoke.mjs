@@ -163,9 +163,9 @@ await evaluate('location.hash = "#/home"');
 await sleep(500);
 await shot('home-final');
 
-console.log(JSON.stringify({ results, errors, logs }, null, 2));
-
 ws.close();
 child.kill();
-await sleep(300);
+await sleep(500);
+
+console.log(JSON.stringify({ results, errors, logs }, null, 2));
 process.exit(errors.length ? 1 : 0);

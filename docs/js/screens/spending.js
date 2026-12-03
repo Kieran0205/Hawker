@@ -224,7 +224,16 @@ export async function spendingScreen(ctx) {
         category: entry.category,
         amount: entry.amount
       }));
-      await ctx.enqueue('appendSpending', { month: month, items: items }, ctx.api.newOpId());
+      // Keep each JSONP URL comfortably short; a very long receipt list is
+      // split into several idempotent queue entries.
+      const chunkSize = 15;
+      for (let i = 0; i < items.length; i += chunkSize) {
+        await ctx.enqueue(
+          'appendSpending',
+          { month: month, items: items.slice(i, i + chunkSize) },
+          ctx.api.newOpId()
+        );
+      }
       queued = true;
     } catch (err) {
       ctx.toast(ctx.errorText(err), 'error');

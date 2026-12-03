@@ -379,6 +379,39 @@ try {
   assert(pendingAfter === 0, 'outbox empty after reconnect, got ' + pendingAfter);
   steps.onlineFlush = 'ok';
   await shot('e2e-online-details');
+
+  // ---------- split a large receipt list into JSONP-sized chunks ----------
+  await goto('#/spend');
+  await sleep(800);
+  await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('.spend-row')].slice(0, 16);
+    for (const row of rows) {
+      const input = row.querySelector('input.amount-input');
+      input.value = '1.00';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  })()`);
+  await click('.submit-bar .submit-btn');
+  await sleep(4200);
+  const chunkDetail = await text();
+  const oneDollarRows = (chunkDetail.match(/S\$1\.00/g) || []).length;
+  assert(
+    chunkDetail.includes('S$16.50') && oneDollarRows === 15,
+    '16 chunked receipts all landed (16.50 + 15 x 1.00), got: ' + chunkDetail
+  );
+  const pendingChunks = await evaluate(`(async () => {
+    const request = indexedDB.open('zhangben');
+    return await new Promise((resolve) => {
+      request.onsuccess = () => {
+        const tx = request.result.transaction('outbox', 'readonly');
+        const count = tx.objectStore('outbox').count();
+        count.onsuccess = () => resolve(count.result);
+      };
+    });
+  })()`);
+  assert(pendingChunks === 0, 'chunked outbox empty, got ' + pendingChunks);
+  steps.chunkedSpending = 'ok';
+  await shot('e2e-details-chunked');
 } catch (err) {
   errors.push('TEST FAILED: ' + (err && err.stack ? err.stack : err));
 }
