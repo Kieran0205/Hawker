@@ -458,6 +458,74 @@ try {
   assert(pendingChunks === 0, 'chunked outbox empty, got ' + pendingChunks);
   steps.chunkedSpending = 'ok';
   await shot('e2e-details-chunked');
+
+  // ---------- a failed entry self-heals on the next app open ----------
+  await evaluate(`(async () => {
+    const open = indexedDB.open('zhangben');
+    const db = await new Promise((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    await new Promise((resolve) => {
+      const tx = db.transaction('outbox', 'readwrite');
+      tx.objectStore('outbox').put({
+        opId: 'e2e-failed-entry',
+        action: 'upsertEarning',
+        payload: { month: '12/26', opId: 'e2e-failed-entry', date: '2026-12-02', amount: 1, mode: 'sum' },
+        status: 'error',
+        createdAt: Date.now(),
+        error: 'TIMEOUT'
+      });
+      tx.oncomplete = resolve;
+    });
+  })()`);
+  await send('Page.reload');
+  await sleep(1500);
+  await waitFor("!!document.querySelector('#app .screen')", 15000);
+  let retried = -1;
+  for (let i = 0; i < 40; i++) {
+    retried = await evaluate(`(async () => {
+      const request = indexedDB.open('zhangben');
+      return await new Promise((resolve) => {
+        request.onsuccess = () => {
+          const tx = request.result.transaction('outbox', 'readonly');
+          const count = tx.objectStore('outbox').count();
+          count.onsuccess = () => resolve(count.result);
+        };
+      });
+    })()`);
+    if (retried === 0) break;
+    await sleep(250);
+  }
+  assert(retried === 0, 'failed entry cleared after app reopen, got ' + retried);
+  steps.failedEntryRetry = 'ok';
+
+  // ---------- landscape keeps the total inside its bar ----------
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 844,
+    height: 390,
+    deviceScaleFactor: 2,
+    mobile: true,
+    screenOrientation: { type: 'landscapePrimary', angle: 90 }
+  });
+  await goto('#/spend');
+  await sleep(900);
+  await evaluate('window.scrollTo(0, document.body.scrollHeight)');
+  await sleep(400);
+  const barMetrics = await evaluate(`(() => {
+    const bar = document.querySelector('.submit-bar');
+    const total = bar.querySelector('.submit-total');
+    const b = bar.getBoundingClientRect();
+    const t = total.getBoundingClientRect();
+    return { barLeft: b.left, totalLeft: t.left };
+  })()`);
+  assert(
+    barMetrics.totalLeft >= barMetrics.barLeft + 10,
+    'total is inset inside the bar in landscape'
+  );
+  await shot('e2e-spend-landscape');
+  await send('Emulation.clearDeviceMetricsOverride');
+  steps.landscapeLayout = 'ok';
 } catch (err) {
   errors.push('TEST FAILED: ' + (err && err.stack ? err.stack : err));
 }

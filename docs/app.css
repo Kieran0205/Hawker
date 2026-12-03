@@ -735,6 +735,11 @@ button:disabled {
   background: var(--bg);
   border-top: 1px solid var(--line);
   box-shadow: 0 -8px 20px rgba(70, 45, 25, 0.07);
+  border-radius: 0;
+  /* Keep the totals inset from the edge in portrait, landscape, and on
+     wide screens where the base rule drops its horizontal padding. */
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
 }
 
 .submit-summary {
@@ -1146,6 +1151,18 @@ button:disabled {
   margin-top: 8px;
 }
 
+.failed-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.failed-list li + li {
+  margin-top: 3px;
+}
+
 .link-row {
   margin-top: 10px;
 }
@@ -1470,7 +1487,7 @@ button:disabled {
   .submit-bar {
     border-radius: 18px;
     margin: 0;
-    padding: 10px 0 calc(10px + var(--safe-bottom));
+    padding: 10px 16px calc(10px + var(--safe-bottom));
     background: transparent;
   }
 

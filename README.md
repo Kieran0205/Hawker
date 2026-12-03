@@ -307,6 +307,7 @@ node scripts/mock-server.mjs 8124
 | `连接失败：UNAUTHORIZED` | The token in the app does not match `setupSync(...)`. |
 | `找不到 _Template 工作表` | Create/repair the hidden `_Template` tab, then retry. |
 | `同步失败` with a layout error | The summary must contain `ITEM | AMT` and rows `做`, `用`, `赚`. |
+| `Sync failed` stays after writes succeed | An earlier queued write was marked failed. The app retries failed entries on the next open; if the badge persists, 设置 → 同步队列 shows the action, month, and reason. |
 | App shows old code after a deploy | Close and reopen the home-screen app; the service worker updates on the next load. |
 | Changes to `Code.gs` do nothing | Publish a **New version** of the web app deployment. |
 | Page is blank on GitHub Pages | Confirm Pages is serving the `/docs` folder and the URL ends with `/`. |

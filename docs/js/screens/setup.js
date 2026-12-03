@@ -14,6 +14,14 @@ export async function setupScreen(ctx) {
   const categories = data.categories || [];
   const settings = ctx.settings;
 
+  let failedEntries = [];
+  try {
+    const outbox = await ctx.db.getOutbox();
+    failedEntries = outbox.filter((entry) => entry.status === 'error');
+  } catch (err) {
+    failedEntries = [];
+  }
+
   const root = h('div', { class: 'screen setup' });
   root.appendChild(screenHeader(ctx, ctx.t('setup')));
 
@@ -249,6 +257,23 @@ export async function setupScreen(ctx) {
           ctx.t('pendingSync') + ' ' + ctx.state.pending + ' ' + ctx.t('pendingItems') +
             (ctx.state.failed ? ' · ' + ctx.t('syncFailed') + ' ' + ctx.state.failed : '')
         ),
+        failedEntries.length
+          ? h(
+              'ul',
+              { class: 'failed-list' },
+              failedEntries.map((entry) =>
+                h(
+                  'li',
+                  null,
+                  actionLabel(ctx, entry.action) +
+                    ' · ' +
+                    ((entry.payload && entry.payload.month) || '') +
+                    ' — ' +
+                    ctx.errorText({ code: entry.error })
+                )
+              )
+            )
+          : null,
         h(
           'div',
           { class: 'advanced-actions' },
@@ -439,6 +464,13 @@ async function removeCategory(ctx, month, name, scope) {
   } catch (err) {
     ctx.toast(ctx.errorText(err), 'error');
   }
+}
+
+function actionLabel(ctx, action) {
+  if (action === 'appendSpending') return ctx.t('spending');
+  if (action === 'upsertEarning') return ctx.t('earnings');
+  if (action === 'addCategory' || action === 'removeCategory') return ctx.t('category');
+  return action;
 }
 
 async function retryFailed(ctx) {

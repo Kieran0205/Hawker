@@ -230,6 +230,16 @@ function readMonth_(sheet) {
   };
 }
 
+// A snapshot is only a convenience for the app. Never let a read problem turn
+// a write that already succeeded into an error response.
+function snapshot_(sheet) {
+  try {
+    return readMonth_(sheet);
+  } catch (err) {
+    return null;
+  }
+}
+
 function validateMonth_(month) {
   if (!isValidMonth_(month)) {
     throw new Error('INVALID_MONTH');
@@ -507,8 +517,10 @@ function appendSpending_(payload) {
     const sheet = getSs_().getSheetByName(month);
     const log = ensureLogSheet_();
     const categories = readCategories_(sheet);
-    let appended = 0;
 
+    // Validate the whole receipt before writing anything, so a bad item can
+    // never leave a half-applied submit that later looks "failed".
+    const pending = [];
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       const opId = String(item.opId || '');
@@ -522,12 +534,16 @@ function appendSpending_(payload) {
       }
       const index = categories.indexOf(category);
       if (index < 0) throw new Error('CATEGORY_NOT_FOUND: ' + category);
+      pending.push({ opId: opId, category: category, amount: amount, col: index + 2 });
+    }
 
-      const col = index + 2;
-      const row = nextEmptyRow_(sheet, col);
+    let appended = 0;
+    for (let i = 0; i < pending.length; i++) {
+      const item = pending[i];
+      const row = nextEmptyRow_(sheet, item.col);
       ensureRow_(sheet, row);
-      sheet.getRange(row, col).setValue(amount);
-      logOp_(log, opId, 'appendSpending', month, category + '=' + amount);
+      sheet.getRange(row, item.col).setValue(item.amount);
+      logOp_(log, item.opId, 'appendSpending', month, item.category + '=' + item.amount);
       appended++;
     }
 
@@ -535,7 +551,7 @@ function appendSpending_(payload) {
     // recalculate from the appended values, so one flush is enough; returning
     // a snapshot lets the app skip a follow-up getMonth round trip.
     SpreadsheetApp.flush();
-    return { appended: appended, snapshot: readMonth_(sheet) };
+    return { appended: appended, snapshot: snapshot_(sheet) };
   } finally {
     lock.releaseLock();
   }
@@ -591,7 +607,7 @@ function upsertEarning_(payload) {
     const sheet = getSs_().getSheetByName(month);
     const log = ensureLogSheet_();
     if (isLogged_(log, opId)) {
-      return { skipped: true, snapshot: readMonth_(sheet) };
+      return { skipped: true, snapshot: snapshot_(sheet) };
     }
 
     const layout = ensureEarningsTable_(sheet);
@@ -627,7 +643,7 @@ function upsertEarning_(payload) {
 
     logOp_(log, opId, 'upsertEarning', month, date + '=' + amount + '/' + mode);
     SpreadsheetApp.flush();
-    return { ok: true, date: date, mode: mode, snapshot: readMonth_(sheet) };
+    return { ok: true, date: date, mode: mode, snapshot: snapshot_(sheet) };
   } finally {
     lock.releaseLock();
   }
@@ -670,7 +686,7 @@ function addCategory_(payload) {
 
     logOp_(log, opId, 'addCategory', month, name + '/' + scope);
     SpreadsheetApp.flush();
-    return { ok: true, name: name, scope: scope, snapshot: readMonth_(sheet) };
+    return { ok: true, name: name, scope: scope, snapshot: snapshot_(sheet) };
   } finally {
     lock.releaseLock();
   }
@@ -759,7 +775,7 @@ function removeCategory_(payload) {
 
     logOp_(log, opId, 'removeCategory', month, name + '/' + scope);
     SpreadsheetApp.flush();
-    return { ok: true, name: name, scope: scope, snapshot: sheet ? readMonth_(sheet) : null };
+    return { ok: true, name: name, scope: scope, snapshot: sheet ? snapshot_(sheet) : null };
   } finally {
     lock.releaseLock();
   }

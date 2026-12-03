@@ -261,6 +261,24 @@ const ctx = {
     return base;
   },
 
+  // Failed entries are safe to retry: every operation carries an opId and the
+  // server ignores ones it already applied. Retrying once on app open clears
+  // entries that succeeded on the server but looked failed on the phone.
+  async retryFailedEntries() {
+    try {
+      const all = await db.getOutbox();
+      const failed = all.filter((entry) => entry.status === 'error');
+      if (!failed.length) return false;
+      for (const entry of failed) {
+        await db.putOutbox({ ...entry, status: 'pending', error: '' });
+      }
+      await ctx.refreshPending();
+      return true;
+    } catch (err) {
+      return false;
+    }
+  },
+
   async enqueue(action, payload, opId) {
     await db.putOutbox({
       opId: opId || api.newOpId(),
@@ -524,6 +542,7 @@ async function boot() {
 
   window.addEventListener('online', async () => {
     state.online = true;
+    if (state.failed > 0) await ctx.retryFailedEntries();
     const result = await ctx.flushOutbox();
     refreshAfterSync(result);
   });
@@ -540,6 +559,7 @@ async function boot() {
   registerServiceWorker();
 
   if (state.online && api.isConfigured(state.settings)) {
+    if (state.failed > 0) await ctx.retryFailedEntries();
     ctx.flushOutbox().then((result) => {
       if (
         result &&
