@@ -79,7 +79,7 @@ function handle(action, payload) {
 
     case 'ensureMonth': {
       const month = ensureMonth(payload.month);
-      return { month, created: false };
+      return { month, created: false, snapshot: monthData(month) };
     }
 
     case 'appendSpending': {
@@ -94,13 +94,15 @@ function handle(action, payload) {
         store.log.add(item.opId);
         appended++;
       }
-      return { appended };
+      return { appended, snapshot: monthData(month) };
     }
 
     case 'upsertEarning': {
       const month = ensureMonth(payload.month);
       const row = store.months[month];
-      if (store.log.has(payload.opId)) return { skipped: true };
+      if (store.log.has(payload.opId)) {
+        return { skipped: true, snapshot: monthData(month) };
+      }
       const date = String(payload.date || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('INVALID_DATE');
       const amount = Number(payload.amount);
@@ -114,7 +116,7 @@ function handle(action, payload) {
       }
       row.earnings.sort((a, b) => (a.date < b.date ? -1 : 1));
       store.log.add(payload.opId);
-      return { ok: true, date, mode: payload.mode };
+      return { ok: true, date, mode: payload.mode, snapshot: monthData(month) };
     }
 
     case 'addCategory': {
@@ -124,7 +126,7 @@ function handle(action, payload) {
       if (store.categories.includes(name)) throw new Error('CATEGORY_EXISTS');
       store.categories.push(name);
       store.months[month].summary[name] = 0;
-      return { ok: true, name, scope: payload.scope };
+      return { ok: true, name, scope: payload.scope, snapshot: monthData(month) };
     }
 
     case 'removeCategory': {
@@ -134,7 +136,7 @@ function handle(action, payload) {
       if (index < 0) throw new Error('CATEGORY_NOT_FOUND');
       store.categories.splice(index, 1);
       delete store.months[month].summary[name];
-      return { ok: true, name, scope: payload.scope };
+      return { ok: true, name, scope: payload.scope, snapshot: monthData(month) };
     }
 
     default:

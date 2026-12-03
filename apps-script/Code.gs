@@ -191,7 +191,11 @@ function ensureMonth_(month) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    return ensureMonthUnlocked_(month);
+    const result = ensureMonthUnlocked_(month);
+    SpreadsheetApp.flush();
+    const sheet = getSs_().getSheetByName(month);
+    result.snapshot = sheet ? readMonth_(sheet) : null;
+    return result;
   } finally {
     lock.releaseLock();
   }
@@ -211,7 +215,7 @@ function ensureMonthUnlocked_(month) {
   }
   ensureEarningsTable_(sheet);
   applyTotalsFormulas_(sheet);
-  SpreadsheetApp.flush();
+  // Callers write first, then flush once before returning their snapshot.
   return { month: month, created: created };
 }
 
@@ -527,10 +531,11 @@ function appendSpending_(payload) {
       appended++;
     }
 
+    // The totals formulas were installed by ensureMonthUnlocked_. Their SUMs
+    // recalculate from the appended values, so one flush is enough; returning
+    // a snapshot lets the app skip a follow-up getMonth round trip.
     SpreadsheetApp.flush();
-    applyTotalsFormulas_(sheet);
-    SpreadsheetApp.flush();
-    return { appended: appended };
+    return { appended: appended, snapshot: readMonth_(sheet) };
   } finally {
     lock.releaseLock();
   }
@@ -585,7 +590,9 @@ function upsertEarning_(payload) {
     ensureMonthUnlocked_(month);
     const sheet = getSs_().getSheetByName(month);
     const log = ensureLogSheet_();
-    if (isLogged_(log, opId)) return { skipped: true };
+    if (isLogged_(log, opId)) {
+      return { skipped: true, snapshot: readMonth_(sheet) };
+    }
 
     const layout = ensureEarningsTable_(sheet);
     const lastRow = Math.max(sheet.getLastRow(), 1);
@@ -620,9 +627,7 @@ function upsertEarning_(payload) {
 
     logOp_(log, opId, 'upsertEarning', month, date + '=' + amount + '/' + mode);
     SpreadsheetApp.flush();
-    applyTotalsFormulas_(sheet);
-    SpreadsheetApp.flush();
-    return { ok: true, date: date, mode: mode };
+    return { ok: true, date: date, mode: mode, snapshot: readMonth_(sheet) };
   } finally {
     lock.releaseLock();
   }
@@ -665,7 +670,7 @@ function addCategory_(payload) {
 
     logOp_(log, opId, 'addCategory', month, name + '/' + scope);
     SpreadsheetApp.flush();
-    return { ok: true, name: name, scope: scope };
+    return { ok: true, name: name, scope: scope, snapshot: readMonth_(sheet) };
   } finally {
     lock.releaseLock();
   }
@@ -754,7 +759,7 @@ function removeCategory_(payload) {
 
     logOp_(log, opId, 'removeCategory', month, name + '/' + scope);
     SpreadsheetApp.flush();
-    return { ok: true, name: name, scope: scope };
+    return { ok: true, name: name, scope: scope, snapshot: sheet ? readMonth_(sheet) : null };
   } finally {
     lock.releaseLock();
   }

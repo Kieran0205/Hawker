@@ -145,6 +145,27 @@ const ctx = {
     await db.deleteMonth(month);
   },
 
+  // Writes return a fresh month snapshot, so the app can update its cache
+  // without a second getMonth round trip.
+  async cacheMonth(month, data) {
+    if (!data) return null;
+    data.missing = !!data.missing;
+    data.month = month;
+    await db.putMonth(month, data, Date.now());
+    return data;
+  },
+
+  async rememberMonths(months) {
+    const cached = await db.getSetting('monthsCache');
+    const seen = new Set((cached && cached.months) || []);
+    for (const month of state.months || []) seen.add(month);
+    for (const month of months || []) seen.add(month);
+    const list = sortMonths(Array.from(seen));
+    await db.setSetting('monthsCache', { months: list, fetchedAt: Date.now() });
+    state.months = list;
+    return list;
+  },
+
   emptyData(month) {
     const configured = api.isConfigured(state.settings);
     const categories = configured ? FALLBACK_CATEGORIES.slice() : [];
@@ -194,10 +215,7 @@ const ctx = {
     }
 
     try {
-      const data = await api.getMonth(state.settings, target);
-      data.missing = !!data.missing;
-      data.month = target;
-      await db.putMonth(target, data, Date.now());
+      const data = await ctx.cacheMonth(target, await api.getMonth(state.settings, target));
       state.lastSyncError = '';
       return data;
     } catch (err) {
@@ -282,14 +300,20 @@ const ctx = {
         }
 
         const touchedMonths = new Set();
+        const snapshots = new Map();
         let synced = 0;
         let failure = null;
 
         for (const entry of entries) {
           try {
-            await api.call(state.settings, entry.action, entry.payload || {});
+            const result = await api.call(state.settings, entry.action, entry.payload || {});
             await db.deleteOutbox(entry.opId);
-            if (entry.payload && entry.payload.month) touchedMonths.add(entry.payload.month);
+            if (entry.payload && entry.payload.month) {
+              touchedMonths.add(entry.payload.month);
+              if (result && result.snapshot) {
+                snapshots.set(entry.payload.month, result.snapshot);
+              }
+            }
             synced++;
             state.lastSyncError = '';
           } catch (err) {
@@ -311,11 +335,18 @@ const ctx = {
         await ctx.refreshPending();
 
         if (touchedMonths.size) {
-          // A successful write may have created a new month tab.
-          await db.setSetting('monthsCache', { months: [], fetchedAt: 0 });
+          // A successful write may have created a new month tab. Merge it into
+          // the cached list instead of invalidating, so the next screen render
+          // does not need a listMonths round trip.
+          await ctx.rememberMonths(Array.from(touchedMonths));
         }
         for (const month of touchedMonths) {
-          await ctx.loadMonth(month, { force: true, maxAge: 0 });
+          if (snapshots.has(month)) {
+            await ctx.cacheMonth(month, snapshots.get(month));
+          } else {
+            // Older deployments do not return a snapshot.
+            await ctx.loadMonth(month, { force: true, maxAge: 0 });
+          }
         }
 
         if (failure) {

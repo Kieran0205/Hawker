@@ -172,6 +172,12 @@ async function goto(hash) {
   await sleep(700);
 }
 
+async function callCount(action) {
+  return await evaluate(
+    `performance.getEntriesByType('resource').filter((entry) => entry.name.indexOf('action=${action}') >= 0).length`
+  );
+}
+
 async function shot(name) {
   const result = await send('Page.captureScreenshot', { format: 'png' });
   await writeFile(path.join(outDir, name + '.png'), Buffer.from(result.data, 'base64'));
@@ -223,11 +229,26 @@ try {
   assert(spendRows === 25, '25 spending categories, got ' + spendRows);
   await setInput('.spend-row:first-child input.amount-input', '12.50');
   await shot('e2e-spend');
+  const beforeAppend = await callCount('appendSpending');
+  const beforeGetMonth = await callCount('getMonth');
+  const beforeListMonths = await callCount('listMonths');
   await click('.submit-bar .submit-btn');
   await sleep(2400);
   assert((await evaluate('location.hash')) === '#/details', 'spending navigates to details');
   const detailText = await text();
   assert(detailText.includes('S$12.50'), 'details shows the new spending');
+  assert(
+    (await callCount('appendSpending')) - beforeAppend === 1,
+    'one appendSpending round trip'
+  );
+  assert(
+    (await callCount('getMonth')) === beforeGetMonth,
+    'write snapshot avoids a getMonth round trip'
+  );
+  assert(
+    (await callCount('listMonths')) === beforeListMonths,
+    'cached month list avoids a listMonths round trip'
+  );
   steps.spending = 'ok';
   await shot('e2e-details-spending');
 

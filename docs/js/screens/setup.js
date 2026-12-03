@@ -371,15 +371,20 @@ async function addCategoryFlow(ctx, button, month, categories) {
 
   button.disabled = true;
   try {
-    await ctx.api.addCategory(ctx.settings, {
+    const response = await ctx.api.addCategory(ctx.settings, {
       month: month,
       opId: ctx.api.newOpId(),
       name: name,
       scope: result.option
     });
     ctx.toast(ctx.t('categoryAdded'), 'ok');
-    await ctx.invalidateMonth(month);
-    await ctx.invalidateMonths();
+    if (response && response.snapshot) {
+      await ctx.cacheMonth(month, response.snapshot);
+      await ctx.rememberMonths([month]);
+    } else {
+      await ctx.invalidateMonth(month);
+      await ctx.invalidateMonths();
+    }
     ctx.render();
   } catch (err) {
     ctx.toast(ctx.errorText(err), 'error');
@@ -416,15 +421,20 @@ async function removeCategoryFlow(ctx, button, month, name) {
 
 async function removeCategory(ctx, month, name, scope) {
   try {
-    await ctx.api.removeCategory(ctx.settings, {
+    const response = await ctx.api.removeCategory(ctx.settings, {
       month: month,
       opId: ctx.api.newOpId(),
       name: name,
       scope: scope
     });
     ctx.toast(ctx.t('categoryRemoved'), 'ok');
-    await ctx.invalidateMonth(month);
-    await ctx.invalidateMonths();
+    if (response && response.snapshot) {
+      await ctx.cacheMonth(month, response.snapshot);
+      await ctx.rememberMonths([month]);
+    } else {
+      await ctx.invalidateMonth(month);
+      await ctx.invalidateMonths();
+    }
     ctx.render();
   } catch (err) {
     ctx.toast(ctx.errorText(err), 'error');
