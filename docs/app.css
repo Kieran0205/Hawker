@@ -1004,8 +1004,8 @@ button:disabled {
   outline-offset: -2px;
 }
 
-.detail-link .col-amount {
-  display: flex;
+.row-amount-wrap {
+  display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;

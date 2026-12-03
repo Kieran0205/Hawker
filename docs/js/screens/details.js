@@ -87,8 +87,10 @@ export async function detailsScreen(ctx) {
               : null
           ),
           h('td', { class: 'col-amount' },
-            h('span', { class: 'row-amount' }, formatMoney(row.amount)),
-            icon('chevron', 'row-chevron')
+            h('span', { class: 'row-amount-wrap' },
+              h('span', { class: 'row-amount' }, formatMoney(row.amount)),
+              icon('chevron', 'row-chevron')
+            )
           )
         );
       })
