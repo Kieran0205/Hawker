@@ -260,6 +260,11 @@ try {
   // ---------- earnings ----------
   await goto('#/earn');
   await sleep(700);
+  const earnFormText = await text();
+  assert(
+    /已选 \d{2}\/\d{2}\/\d{4}/.test(earnFormText),
+    'earnings shows a DD/MM/YYYY date preview'
+  );
   await setInput('input[aria-label="金额"]', '88');
   await click('.form-card .submit-btn');
   await sleep(2600);

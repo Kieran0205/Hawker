@@ -820,6 +820,24 @@ button:disabled {
   margin-top: 5px;
 }
 
+/* iOS renders date inputs with its own chrome, which can ignore the field
+   width and spill past the card. Strip that chrome on WebKit only; Android
+   already fits and keeps its native calendar affordance. */
+@supports (-webkit-touch-callout: none) {
+  .date-input {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    text-align: center;
+  }
+
+  .date-input::-webkit-date-and-time-value {
+    text-align: center;
+  }
+}
+
 .hero-amount {
   display: flex;
   align-items: center;

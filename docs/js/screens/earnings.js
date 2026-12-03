@@ -3,7 +3,8 @@ import {
   screenHeader,
   parseAmount,
   todayISO,
-  monthKeyFromISO
+  monthKeyFromISO,
+  formatDateValue
 } from '../ui.js';
 
 export async function earningsScreen(ctx) {
@@ -31,6 +32,10 @@ export async function earningsScreen(ctx) {
   });
 
   const targetMonth = root.querySelector('.target-month');
+  // iOS and Android render the native date input in the device locale, so the
+  // field itself may say "3 Dec 2026" or "3/12/2026". Show the app's DD/MM/YYYY
+  // form underneath so the stored date is never ambiguous.
+  const dateHint = h('div', { class: 'field-caption date-preview' }, '');
 
   const amountInput = h('input', {
     class: 'text-input amount-input-hero',
@@ -85,7 +90,7 @@ export async function earningsScreen(ctx) {
       { class: 'form-card' },
       h('label', { class: 'field-label' }, ctx.t('date')),
       dateInput,
-      h('div', { class: 'field-caption' }, ctx.t('chooseDate')),
+      dateHint,
       h('label', { class: 'field-label spaced' }, ctx.t('amount')),
       amountWrap,
       h(
@@ -102,9 +107,12 @@ export async function earningsScreen(ctx) {
   const updateTarget = () => {
     if (!dateInput.value) {
       targetMonth.textContent = '—';
+      dateHint.textContent = ctx.t('chooseDate');
       return;
     }
     targetMonth.textContent = monthKeyFromISO(dateInput.value);
+    dateHint.textContent =
+      ctx.t('selectedDate') + ' ' + formatDateValue(dateInput.value);
   };
 
   dateInput.addEventListener('change', updateTarget);
