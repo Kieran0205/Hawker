@@ -6,6 +6,7 @@ import {
   emptyState
 } from '../ui.js';
 import { normalizeSyncUrl } from '../api.js';
+import { APP_VERSION, BUILD_DATE } from '../version.js';
 
 export async function setupScreen(ctx) {
   const month = ctx.state.currentMonth;
@@ -306,7 +307,8 @@ export async function setupScreen(ctx) {
 
   root.appendChild(
     h('footer', { class: 'home-footer' },
-      ctx.t('version') + ' 1.0 · ' + ctx.t('dataSource')
+      ctx.t('version') + ' ' + APP_VERSION + ' · ' + BUILD_DATE,
+      ctx.configured() ? h('div', null, ctx.t('dataSource')) : null
     )
   );
 

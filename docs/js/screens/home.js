@@ -1,4 +1,5 @@
 import { h, icon, formatMoney, formatDate } from '../ui.js';
+import { APP_VERSION, BUILD_DATE } from '../version.js';
 
 const ACTIONS = [
   { route: 'earn', icon: 'earn', key: 'earnings' },
@@ -136,11 +137,18 @@ export async function homeScreen(ctx) {
     )
   );
 
-  if (ctx.configured()) {
-    root.appendChild(
-      h('footer', { class: 'home-footer' }, ctx.t('dataSource'))
-    );
-  }
+  root.appendChild(
+    h(
+      'footer',
+      { class: 'home-footer' },
+      ctx.configured() ? h('div', null, ctx.t('dataSource')) : null,
+      h(
+        'div',
+        { class: 'app-version' },
+        ctx.t('version') + ' ' + APP_VERSION + ' · ' + BUILD_DATE
+      )
+    )
+  );
 
   return root;
 }

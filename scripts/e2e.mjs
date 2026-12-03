@@ -219,6 +219,7 @@ try {
   const homeText = await text();
   assert(homeText.includes('已同步'), 'home shows synced');
   assert(homeText.includes('S$0.00'), 'home starts at zero');
+  assert(/版本 v\d+ · \d{2}\/\d{2}\/\d{4}/.test(homeText), 'home shows the app version');
   steps.home = 'ok';
   await shot('e2e-home');
 
