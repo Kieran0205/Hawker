@@ -215,8 +215,24 @@ function handle(action, payload) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('INVALID_DATE');
       const amount = Number(payload.amount);
       if (!(amount > 0)) throw new Error('INVALID_AMOUNT');
+      const before =
+        payload.before === undefined || payload.before === null || payload.before === ''
+          ? null
+          : Number(payload.before);
       const existing = row.earnings.find((entry) => entry.date === date);
       if (existing) {
+        const alreadySum =
+          payload.mode === 'sum' &&
+          payload.retry === true &&
+          before !== null &&
+          isFinite(before) &&
+          Math.abs(existing.amount - (before + amount)) < 0.005;
+        const alreadyReplace =
+          payload.mode !== 'sum' && Math.abs(existing.amount - amount) < 0.005;
+        if (alreadySum || alreadyReplace) {
+          store.log.add(payload.opId);
+          return { ok: true, skipped: true, date, mode: payload.mode, snapshot: monthData(month) };
+        }
         existing.amount =
           payload.mode === 'sum' ? round2(existing.amount + amount) : round2(amount);
       } else {

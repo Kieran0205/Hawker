@@ -38,7 +38,7 @@ vm.runInContext(
   source +
     '\n;globalThis.__test = {' +
     ' monthSortKey_, dateKey_, parseIsoDate_, columnLetter_, safeCallback_,' +
-    ' validateCategoryName_, validateMonth_' +
+    ' validateCategoryName_, validateMonth_, earningNext_' +
     ' };',
   context,
   { filename: 'Code.gs' }
@@ -82,6 +82,26 @@ check('month validation', () => {
   expectThrow(() => api.validateMonth_('2026-12'), 'reject ISO month');
   expectThrow(() => api.validateMonth_('13/26'), 'reject non-two-digit');
   expectThrow(() => api.validateMonth_(''), 'reject empty');
+});
+
+check('earning retry reconciliation', () => {
+  let r = api.earningNext_('sum', 0, 600, 0);
+  assert(!r.skip && r.next === 600, 'first sum adds');
+
+  r = api.earningNext_('sum', 600, 600, 0);
+  assert(r.skip, 'retry of an applied sum is skipped');
+
+  r = api.earningNext_('sum', 600, 600, 600);
+  assert(!r.skip && r.next === 1200, 'a second legitimate sum still adds');
+
+  r = api.earningNext_('sum', 700, 600, 0);
+  assert(!r.skip && r.next === 1300, 'adds on top of another write');
+
+  r = api.earningNext_('replace', 600, 600, null);
+  assert(r.skip, 'replace retry of the same amount is skipped');
+
+  r = api.earningNext_('replace', 500, 600, null);
+  assert(!r.skip && r.next === 600, 'replace sets the new amount');
 });
 
 check('column letters', () => {

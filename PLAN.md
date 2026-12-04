@@ -296,7 +296,7 @@ A single token-protected router, called by the PWA over **JSONP GET**:
 | `getCategory` | `month`, `category` | Numbered individual amounts (`row`, `amount`), total, count |
 | `updateSpending` | `month`, `category`, `row`, `amount`, `expected`, `opId` | Updated cell; `ROW_CHANGED` if `expected` no longer matches |
 | `deleteSpending` | `month`, `category`, `row`, `expected`, `opId` | Cleared cell (rows are shared by categories) |
-| `upsertEarning` | `month`, `opId`, `date`, `amount`, `mode` | Updated/inserted earnings row |
+| `upsertEarning` | `month`, `opId`, `date`, `amount`, `mode`, `before` (optional) | Updated/inserted earnings row; a retry whose amount already landed is a no-op |
 | `addCategory` | `month`, `opId`, `name`, `scope` | New column + summary row |
 | `removeCategory` | `month`, `opId`, `name`, `scope` | Deleted column + summary row |
 

@@ -11,6 +11,7 @@ const ACTIONS = [
 
 export async function homeScreen(ctx) {
   const month = ctx.state.currentMonth;
+  ctx.warmSync();
   const data = await ctx.loadMonth(month);
   const totals = data.totals || { earn: 0, spend: 0, profit: 0 };
   const earnings = (data.earnings || []).slice().sort((a, b) => (a.date < b.date ? -1 : 1));

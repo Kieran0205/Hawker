@@ -216,8 +216,8 @@ function ensureMonthUnlocked_(month) {
     sheet.showSheet();
     created = true;
   }
+  // ensureEarningsTable_ also rebuilds the totals formulas.
   ensureEarningsTable_(sheet);
-  applyTotalsFormulas_(sheet);
   // Callers write first, then flush once before returning their snapshot.
   return { month: month, created: created };
 }
@@ -728,12 +728,37 @@ function ensureRow_(sheet, row) {
 /* Earnings                                                           */
 /* ------------------------------------------------------------------ */
 
+function earningNext_(mode, existing, amount, before) {
+  const eps = 0.005;
+  if (mode === 'sum') {
+    // A retry of a sum that already reached the Sheet has exactly
+    // before + amount in the cell. Treat that as already applied.
+    if (
+      before !== null &&
+      isFinite(before) &&
+      Math.abs(existing - (before + amount)) < eps
+    ) {
+      return { skip: true, next: existing };
+    }
+    return { skip: false, next: existing + amount };
+  }
+  if (Math.abs(existing - amount) < eps) {
+    return { skip: true, next: existing };
+  }
+  return { skip: false, next: amount };
+}
+
 function upsertEarning_(payload) {
   const month = payload.month;
   const opId = String(payload.opId || '');
   const date = String(payload.date || '');
   const amount = Number(payload.amount);
   const mode = payload.mode === 'sum' ? 'sum' : 'replace';
+  let before = null;
+  if (payload.before !== undefined && payload.before !== null && payload.before !== '') {
+    before = Number(payload.before);
+    if (!isFinite(before) || before < 0) before = null;
+  }
 
   validateMonth_(month);
   if (!opId) throw new Error('MISSING_OP_ID');
@@ -756,7 +781,8 @@ function upsertEarning_(payload) {
       return { skipped: true, snapshot: snapshot_(sheet) };
     }
 
-    const layout = ensureEarningsTable_(sheet);
+    const layout = findEarningsLayout_(sheet);
+    if (!layout) throw new Error('EARNINGS_TABLE_MISSING');
     const lastRow = Math.max(sheet.getLastRow(), 1);
     let foundRow = 0;
     let existing = 0;
@@ -772,22 +798,51 @@ function upsertEarning_(payload) {
       }
     }
 
+    // Only a retry may use the "already applied" shortcut; a first attempt
+    // must always honour the user's sum.
+    const decision = earningNext_(
+      mode,
+      existing,
+      amount,
+      payload.retry === true ? before : null
+    );
+    if (decision.skip) {
+      logOp_(log, opId, 'upsertEarning', month, date + '=' + amount + '/' + mode + ' (already applied)');
+      SpreadsheetApp.flush();
+      return {
+        ok: true,
+        skipped: true,
+        date: date,
+        mode: mode,
+        snapshot: snapshot_(sheet)
+      };
+    }
+
     if (foundRow) {
-      const next = mode === 'sum' ? existing + amount : amount;
-      sheet.getRange(foundRow, layout.amountCol).setValue(next);
+      sheet.getRange(foundRow, layout.amountCol).setValue(decision.next);
     } else {
       const row = nextEmptyRow_(sheet, layout.dateCol);
       ensureRow_(sheet, row);
       sheet.getRange(row, layout.dateCol).setValue(dateObj).setNumberFormat('dd/mm');
-      sheet.getRange(row, layout.amountCol).setValue(amount);
-      const endRow = Math.max(sheet.getLastRow(), row);
-      if (endRow >= 2) {
-        sheet.getRange(2, layout.dateCol, endRow - 1, 2)
-          .sort({ column: 1, ascending: true });
+      sheet.getRange(row, layout.amountCol).setValue(decision.next);
+    }
+
+    // Record the operation as soon as the cells are written, before the
+    // cosmetic sort, so a retry can never add the amount a second time.
+    logOp_(log, opId, 'upsertEarning', month, date + '=' + amount + '/' + mode);
+
+    if (!foundRow) {
+      try {
+        const endRow = Math.max(sheet.getLastRow(), 2);
+        if (endRow > 2) {
+          sheet.getRange(2, layout.dateCol, endRow - 1, 2)
+            .sort({ column: 1, ascending: true });
+        }
+      } catch (err) {
+        // Sorting is cosmetic; the app sorts earnings when it reads them.
       }
     }
 
-    logOp_(log, opId, 'upsertEarning', month, date + '=' + amount + '/' + mode);
     SpreadsheetApp.flush();
     return { ok: true, date: date, mode: mode, snapshot: snapshot_(sheet) };
   } finally {

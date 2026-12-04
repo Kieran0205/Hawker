@@ -52,6 +52,7 @@ const state = {
   flushing: null,
   refreshing: {},
   monthsRefreshing: false,
+  lastWarm: 0,
   lastSyncError: '',
   spendMonth: '',
   detailsMonth: '',
@@ -123,6 +124,17 @@ const ctx = {
 
   configured() {
     return api.isConfigured(state.settings);
+  },
+
+  // Warm the Apps Script deployment while the user is still typing, so the
+  // submit itself is less likely to hit a cold start. Throttled to once a
+  // minute; failures are ignored.
+  warmSync() {
+    if (!api.isConfigured(state.settings) || !state.online) return;
+    const now = Date.now();
+    if (state.lastWarm && now - state.lastWarm < 60000) return;
+    state.lastWarm = now;
+    api.ping(state.settings).catch(() => {});
   },
 
   async refreshPending() {
@@ -548,7 +560,38 @@ const ctx = {
       const failed = all.filter((entry) => entry.status === 'error');
       if (!failed.length) return false;
       for (const entry of failed) {
-        await db.putOutbox({ ...entry, status: 'pending', error: '' });
+        let payload = entry.payload || {};
+        // Older queued sums did not record the "before" amount. Derive it from
+        // the cached month so retrying one that already reached the Sheet is a
+        // no-op instead of adding it again.
+        if (
+          entry.action === 'upsertEarning' &&
+          payload.mode === 'sum' &&
+          payload.before === undefined
+        ) {
+          try {
+            const cached = await db.getMonth(payload.month);
+            const row =
+              cached &&
+              cached.data &&
+              (cached.data.earnings || []).find((item) => item.date === payload.date);
+            if (row) {
+              payload = {
+                ...payload,
+                before: Math.max(0, round2(Number(row.amount) - Number(payload.amount)))
+              };
+            }
+          } catch (err) {
+            // leave it unchanged
+          }
+        }
+        await db.putOutbox({
+          ...entry,
+          payload: payload,
+          status: 'pending',
+          attempts: Math.max(1, entry.attempts || 0),
+          error: ''
+        });
       }
       await ctx.refreshPending();
       return true;
@@ -564,6 +607,7 @@ const ctx = {
       payload: payload,
       status: 'pending',
       createdAt: Date.now(),
+      attempts: 0,
       error: ''
     });
     await ctx.refreshPending();
@@ -603,7 +647,11 @@ const ctx = {
 
         for (const entry of entries) {
           try {
-            const result = await api.call(state.settings, entry.action, entry.payload || {});
+            const outgoing = {
+              ...(entry.payload || {}),
+              retry: (entry.attempts || 0) > 0
+            };
+            const result = await api.call(state.settings, entry.action, outgoing);
             await db.deleteOutbox(entry.opId);
             if (entry.payload && entry.payload.month) {
               touchedMonths.add(entry.payload.month);
@@ -618,6 +666,7 @@ const ctx = {
             state.lastSyncError = ctx.errorText(err);
             const code = err && err.code ? String(err.code) : '';
             const transient = code === 'NETWORK' || code === 'TIMEOUT';
+            const attempts = (entry.attempts || 0) + 1;
             if (code === 'ROW_CHANGED') {
               // The row no longer holds the amount we expected (the Sheet was
               // edited elsewhere). Drop the stale edit and reload the data.
@@ -634,9 +683,12 @@ const ctx = {
             } else if (!transient) {
               await db.putOutbox({
                 ...entry,
+                attempts: attempts,
                 status: 'error',
                 error: code || String(err)
               });
+            } else {
+              await db.putOutbox({ ...entry, attempts: attempts });
             }
             break;
           }

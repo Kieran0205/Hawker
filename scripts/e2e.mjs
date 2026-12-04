@@ -670,6 +670,65 @@ try {
   assert(pendingAfterCategory === 0, 'offline edit is cleared after flush');
   steps.categoryOfflineFlush = 'ok';
   await shot('e2e-category-online');
+
+  // ---------- retrying an applied sum does not add it twice ----------
+  await goto('#/home');
+  await sleep(900);
+  const sumTotalBefore = await text();
+  assert(sumTotalBefore.includes('S$1,234,568.89'), 'earnings total before retry');
+
+  await evaluate(`(async () => {
+    const open = indexedDB.open('zhangben');
+    const db = await new Promise((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    await new Promise((resolve) => {
+      const tx = db.transaction('outbox', 'readwrite');
+      tx.objectStore('outbox').put({
+        opId: 'e2e-sum-retry',
+        action: 'upsertEarning',
+        payload: {
+          month: '12/26',
+          opId: 'e2e-sum-retry',
+          date: '2026-12-02',
+          amount: 1,
+          mode: 'sum',
+          before: 0
+        },
+        status: 'error',
+        createdAt: Date.now(),
+        error: 'INTERNAL'
+      });
+      tx.oncomplete = resolve;
+    });
+  })()`);
+
+  await send('Page.reload');
+  await sleep(1500);
+  await waitFor("!!document.querySelector('#app .screen')", 15000);
+  let sumRetryPending = -1;
+  for (let i = 0; i < 40; i++) {
+    sumRetryPending = await evaluate(`(async () => {
+      const request = indexedDB.open('zhangben');
+      return await new Promise((resolve) => {
+        request.onsuccess = () => {
+          const tx = request.result.transaction('outbox', 'readonly');
+          const count = tx.objectStore('outbox').count();
+          count.onsuccess = () => resolve(count.result);
+        };
+      });
+    })()`);
+    if (sumRetryPending === 0) break;
+    await sleep(250);
+  }
+  assert(sumRetryPending === 0, 'applied sum retry is cleared');
+  const sumTotalAfter = await text();
+  assert(
+    sumTotalAfter.includes('S$1,234,568.89'),
+    'retried sum is not added twice: ' + sumTotalAfter.slice(0, 200)
+  );
+  steps.sumRetryIdempotent = 'ok';
 } catch (err) {
   errors.push('TEST FAILED: ' + (err && err.stack ? err.stack : err));
 }

@@ -18,6 +18,7 @@ export async function spendingScreen(ctx) {
   }
   ctx.state.spendMonth = month;
 
+  ctx.warmSync();
   const data = await ctx.loadMonth(month);
   const categories = data.categories || [];
 

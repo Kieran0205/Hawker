@@ -10,6 +10,7 @@ import {
 export async function earningsScreen(ctx) {
   const today = todayISO();
   let mode = 'replace';
+  ctx.warmSync();
 
   const root = h('div', { class: 'screen earnings' });
   root.appendChild(screenHeader(ctx, ctx.t('earnings')));
@@ -146,6 +147,20 @@ export async function earningsScreen(ctx) {
     const month = monthKeyFromISO(date);
     const opId = ctx.api.newOpId();
 
+    // Remember what this date held before the change. The server uses it to
+    // recognise a retry that already reached the Sheet.
+    let before = 0;
+    try {
+      const cached = await ctx.db.getMonth(month);
+      const existing =
+        cached &&
+        cached.data &&
+        (cached.data.earnings || []).find((row) => row.date === date);
+      if (existing) before = Number(existing.amount) || 0;
+    } catch (err) {
+      before = 0;
+    }
+
     submitBtn.disabled = true;
 
     let queued = false;
@@ -153,7 +168,14 @@ export async function earningsScreen(ctx) {
       await ctx.applyEarning(month, date, amount, mode);
       await ctx.enqueue(
         'upsertEarning',
-        { month: month, opId: opId, date: date, amount: amount, mode: mode },
+        {
+          month: month,
+          opId: opId,
+          date: date,
+          amount: amount,
+          mode: mode,
+          before: before
+        },
         opId
       );
       queued = true;
